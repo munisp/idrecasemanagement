@@ -53,11 +53,15 @@ type Config struct {
 	KeycloakJWKS     string // https://keycloak/realms/idre/protocol/openid-connect/certs
 	KeycloakIssuer   string // https://keycloak/realms/idre
 	KeycloakAudience string // expected aud claim; "" skips audience validation (legacy realms with no fixed client aud)
-	TemporalHost     string // temporal-frontend:7233
-	TemporalNS       string // idre
-	TBAddresses      string // tigerbeetle-0:3000,tigerbeetle-1:3000,...
-	TBClusterID      string // decimal cluster ID this TigerBeetle deployment was formatted with
-	DaprHTTP         string // http://localhost:3500
+	// prodsec-skills jwt-token-enforcement: reject tokens whose exp-iat span
+	// exceeds the realm maximum, so a misconfigured IdP can't quietly issue
+	// day-long bearer tokens. 0 disables (legacy realms).
+	KeycloakMaxTTLSeconds int
+	TemporalHost          string // temporal-frontend:7233
+	TemporalNS            string // idre
+	TBAddresses           string // tigerbeetle-0:3000,tigerbeetle-1:3000,...
+	TBClusterID           string // decimal cluster ID this TigerBeetle deployment was formatted with
+	DaprHTTP              string // http://localhost:3500
 	// TopicPrefix namespaces every Kafka topic this deployment publishes
 	// ("<prefix>.<tenant>.<domain>"). Two deployments on one broker MUST
 	// use different prefixes or each consumes the other's events.
@@ -121,14 +125,15 @@ func configFromEnv() Config {
 		return d
 	}
 	return Config{
-		Addr:             get("ADDR", ":8080"),
-		DatabaseURL:      get("DATABASE_URL", "postgres://idre:idre@localhost:5432/idre"),
-		KeycloakJWKS:     get("KEYCLOAK_JWKS_URL", "http://localhost:8085/realms/idre/protocol/openid-connect/certs"),
-		KeycloakIssuer:   get("KEYCLOAK_ISSUER", "http://localhost:8085/realms/idre"),
-		KeycloakAudience: get("KEYCLOAK_AUDIENCE", ""),
-		TemporalHost:     get("TEMPORAL_HOST", "localhost:7233"),
-		TemporalNS:       get("TEMPORAL_NAMESPACE", "idre"),
-		TBAddresses:      get("TIGERBEETLE_ADDRESSES", "localhost:3000"),
+		Addr:                  get("ADDR", ":8080"),
+		DatabaseURL:           get("DATABASE_URL", "postgres://idre:idre@localhost:5432/idre"),
+		KeycloakJWKS:          get("KEYCLOAK_JWKS_URL", "http://localhost:8085/realms/idre/protocol/openid-connect/certs"),
+		KeycloakIssuer:        get("KEYCLOAK_ISSUER", "http://localhost:8085/realms/idre"),
+		KeycloakAudience:      get("KEYCLOAK_AUDIENCE", ""),
+		KeycloakMaxTTLSeconds: getint("KEYCLOAK_MAX_TTL_SECONDS", 3600),
+		TemporalHost:          get("TEMPORAL_HOST", "localhost:7233"),
+		TemporalNS:            get("TEMPORAL_NAMESPACE", "idre"),
+		TBAddresses:           get("TIGERBEETLE_ADDRESSES", "localhost:3000"),
 		// No safe default: this value is fixed by whichever `tigerbeetle format
 		// --cluster=N` created the replicas' on-disk state, and a wrong ID
 		// doesn't error -- the client just hangs forever with every connection
@@ -249,8 +254,9 @@ func displayName(p principal) string {
 type authn struct {
 	keys        jwk.Set
 	issuer      string
-	audience    string // enforced when non-empty (KEYCLOAK_AUDIENCE)
-	workerToken string // shared secret for service-to-service calls; "" disables this path
+	audience    string        // enforced when non-empty (KEYCLOAK_AUDIENCE)
+	maxTTL      time.Duration // max token exp-iat span when > 0 (KEYCLOAK_MAX_TTL_SECONDS)
+	workerToken string        // shared secret for service-to-service calls; "" disables this path
 }
 
 // serviceRole is the synthetic role a valid WORKER_TOKEN caller gets. Never a
@@ -283,6 +289,13 @@ func (a *authn) middleware(next http.Handler) http.Handler {
 		tok, err := jwt.ParseString(raw, parseOpts...)
 		if err != nil {
 			http.Error(w, `{"error":"invalid token"}`, http.StatusUnauthorized)
+			return
+		}
+		if a.maxTTL > 0 && tok.Expiration().Sub(tok.IssuedAt()) > a.maxTTL {
+			// prodsec-skills jwt-token-enforcement: a token whose lifetime
+			// exceeds the realm maximum is rejected even when every
+			// signature/issuer/audience check passes.
+			http.Error(w, `{"error":"token lifetime exceeds realm maximum"}`, http.StatusUnauthorized)
 			return
 		}
 		p := principal{Subject: tok.Subject()}
@@ -410,6 +423,15 @@ type server struct {
 	// (GRAPH_BACKENDS — sql | age | falkordb; sql always last). See
 	// graph_provider.go.
 	graphBackends []graphProvider
+}
+
+func getint(k string, d int) int {
+	if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			return n
+		}
+	}
+	return d
 }
 
 func envOr(k, d string) string {
@@ -555,7 +577,7 @@ func main() {
 			rds.setex(jwksKey, 300, string(buf))
 		}
 	}
-	a := &authn{keys: keys, issuer: cfg.KeycloakIssuer, audience: cfg.KeycloakAudience, workerToken: cfg.WorkerToken}
+	a := &authn{keys: keys, issuer: cfg.KeycloakIssuer, audience: cfg.KeycloakAudience, maxTTL: time.Duration(cfg.KeycloakMaxTTLSeconds) * time.Second, workerToken: cfg.WorkerToken}
 
 	docs, err := newDocStore(
 		envOr("MINIO_ENDPOINT", "localhost:9000"),
@@ -567,7 +589,7 @@ func main() {
 	s.graphBackends = buildGraphBackends(pool, s)
 
 	r := chi.NewRouter()
-	r.Use(chimw.RequestID, chimw.RealIP, traceRequests, actionLog, chimw.Logger, chimw.Recoverer, rejectMalformed, instrument, s.publicRateLimit)
+	r.Use(securityHeaders, chimw.RequestID, chimw.RealIP, traceRequests, actionLog, chimw.Logger, chimw.Recoverer, rejectMalformed, instrument, s.publicRateLimit)
 
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	// Metrics run on a DEDICATED listener (default :9091), never on the API
