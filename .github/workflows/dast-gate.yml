@@ -48,15 +48,6 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
-      redis:  # case-api's rate limiter + JWKS cache are Redis-backed; without
-              # this service they fail open and T12 could not observe a 429
-        image: redis:7
-        ports: ["6379:6379"]
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
       # Rate limits and the public email check need Redis; without it they fail closed (every request refused),
       # so the checks that exercise them could never see the real answer (2026-11-26).
       redis:
