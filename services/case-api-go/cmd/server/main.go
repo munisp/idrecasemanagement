@@ -1531,6 +1531,9 @@ func (s *server) initiateCase(w http.ResponseWriter, r *http.Request) {
 // caseServiceSQL is a case's service line as people see it: the one set on the case, else the packet's type of
 // service, else its claim lines' (a dispute filed through the filing packet records the service there, and its
 // service_line column stays empty). c = the case row; tenant = $1.
+// caseClosedSQL: a case is closed when the program's agency status says so, or its basic status is CLOSED_*.
+const caseClosedSQL = `(coalesce(c.agency_status,'') = 'Closed' OR coalesce(c.status,'') LIKE 'CLOSED%')`
+
 const caseServiceSQL = `coalesce(nullif(c.service_line,''), nullif(c.details->>'type_of_service',''),
 	(SELECT cl.type_of_service FROM public.case_claims cl WHERE cl.tenant=$1 AND cl.case_id=c.id::text AND coalesce(cl.type_of_service,'') <> ''
 	 GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1), '')`
@@ -1615,6 +1618,14 @@ func (s *server) listCases(w http.ResponseWriter, r *http.Request) {
 	// Pipeline columns (pipelineCounts): one stage of the board, paged like any other list.
 	if st := q.Get("internal_status"); st != "" {
 		add("c.internal_status = $%d", st)
+	}
+	// Open or closed (the Disputes page's filter; empty = both). Closed = the agency status says Closed (the
+	// program's own close), or a basic CLOSED_* status — the same test as the portal's caseClosed.
+	switch q.Get("state") {
+	case "open":
+		where += " AND NOT " + caseClosedSQL
+	case "closed":
+		where += " AND " + caseClosedSQL
 	}
 	switch q.Get("unset") { // the board's "Not yet reviewed" column
 	case "internal_status":

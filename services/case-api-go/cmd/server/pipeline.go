@@ -44,6 +44,12 @@ func (s *server) pipelineCounts(w http.ResponseWriter, r *http.Request) {
 		args = append(args, "%"+strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(qs)+"%")
 		where += caseSearchSQL(len(args))
 	}
+	switch q.Get("state") { // the Disputes page's Open / Closed filter: its summary tiles count what the list shows
+	case "open":
+		where += " AND NOT " + caseClosedSQL
+	case "closed":
+		where += " AND " + caseClosedSQL
+	}
 	rows, err := s.queryRows(r, fmt.Sprintf(`
 		SELECT coalesce(c.%[1]s, '') AS stage, count(*) AS count,
 		       coalesce(sum(c.disputed_amount_cents), 0) AS disputed_cents, coalesce(sum(c.qpa_cents), 0) AS qpa_cents,
