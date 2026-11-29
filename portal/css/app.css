@@ -1685,3 +1685,10 @@ th.has-tip{text-decoration:underline dotted;text-decoration-color:var(--border-s
 /* Claims on this dispute (change log 2026-11-28): an ineligible claim's row is shaded so it stands apart. */
 .claims-elig td { vertical-align: top; }
 .claims-elig tr.claim-out td { background: var(--danger-bg); }
+.claims-elig tr.claim-more td { background: var(--surface-canvas); border-top: 0; }
+.claims-elig .claim-tgl { min-width: 26px; padding: 0 6px; }
+.claim-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px 18px; margin: 4px 0 6px; }
+.claim-facts dt { font-size: 11.5px; color: var(--text-secondary, var(--n500)); text-transform: none; }
+.claim-facts dd { margin: 1px 0 0; }
+/* a closed dispute on the Disputes list, beside its last stage */
+.badge.s-closed{background:var(--surface-canvas);color:var(--text-secondary);border:1px solid var(--border-subtle)}
