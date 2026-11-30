@@ -2939,8 +2939,9 @@ const Views = (() => {
           { group: "Record what happened", icon: "phone", hint: "Paid but no packet yet: the filer has been contacted" }]);
       }
       // A refund is decided by a person, never by the clock: the workflow only flags a potential refund.
+      // It follows the outreach to the filer (SOP): before that the workflow can't act on it, so it isn't offered.
       if (programmed && can("CASE_MANAGER", "PM", "TENANT_ADMIN", "FEDERAL_ADMIN", "PLATFORM_ADMIN") && !(c.program_dates || {}).packet_complete_at
-          && !/^Closed/.test(c.internal_status || ""))
+          && (c.program_dates || {}).outreach_at && !/^Closed/.test(c.internal_status || ""))
         acts.push(["Close and refund", () => Views.wfAnytime(id, "REFUND_APPROVED"),
           { group: "Record what happened", icon: "money", hint: "No complete packet is coming: close the case and refund the initial fee" }]);
       if (can("CASE_MANAGER", "PM", "ARBITRATOR", "FEDERAL_ADMIN", "PLATFORM_ADMIN") && App.feature("review_queues")) acts.push(["Request specialty review", () => reviewRequestForm(id), { group: "Case", icon: "review", hint: "Ask a coder, clinician or attorney to look at it" }]);
@@ -4711,7 +4712,7 @@ const Views = (() => {
           `</tbody></table></section>` : "";
       const items = q.length ? q.map((i) => `<button type="button" class="qa-item" data-qa="${esc(i.id)}" onclick="Views.qaReview('${esc(i.id)}')">
           <span class="qa-item-top"><span class="qa-subj">${esc(i.subject || "(no subject)")}${i.aging ? ' <span class="badge warn">aging 24h+</span>' : ""}</span><span class="qa-age" title="waiting since ${esc(fmtDate(i.created_at))}">${qaAge(i.created_at)}</span></span>
-          <span class="qa-item-meta">${i.case_id ? `<span class="mono">${esc(i.case_number || i.case_id.slice(0, 8) + "…")}</span>` : ""}<span class="kc-tag">${esc(QA_CHANNEL[i.channel] || i.channel || "Email")}</span><span class="qa-tpl">${esc(qaTpl(i.artifact))}</span>${i.awaiting === "ATTORNEY" ? '<span class="badge" title="The Attorney checks the decision letter before QA">with the Attorney</span>' : ""}${qaDue(i) ? `<span class="badge" title="The statutory date on this case">due ${esc(qaDue(i))}</span>` : ""}</span>
+          <span class="qa-item-meta">${i.case_id ? `<span class="mono">${esc(i.case_number || i.case_id.slice(0, 8) + "…")}</span>` : ""}<span class="kc-tag">${esc(QA_CHANNEL[i.channel] || i.channel || "Email")}</span><span class="qa-tpl">${esc(qaTpl(i.artifact))}</span>${i.step_role === "ATTORNEY" || i.awaiting === "ATTORNEY" ? `<span class="badge" title="${i.awaiting === "ATTORNEY" ? "The Attorney checks the decision letter before QA" : "QA has checked it; the Attorney approves it"}">with the Attorney</span>` : ""}${qaDue(i) ? `<span class="badge" title="The statutory date on this case">due ${esc(qaDue(i))}</span>` : ""}</span>
           <span class="qa-item-by">drafted by ${esc(i.drafted_by || "—")}${r.own_only ? " · waiting for QA" : ""}</span></button>`).join("")
         : `<p class="kc-empty">Queue empty — no drafts awaiting review.</p>`;
       const detailEmpty = q.length
@@ -4823,6 +4824,11 @@ const Views = (() => {
       return `<p class="muted">The Attorney's review: approve the decision letter for QA's final review, or send it back to its drafter with the revisions needed.</p>
         <button class="danger" onclick="Views.qaDecide('${qaId}','REJECT',this)">Send back to the drafter</button>
         <button onclick="Views.qaDecide('${qaId}','APPROVE',this)">Approve for QA</button>`;
+    // A Dismissal-style letter: QA has done the first check and the Attorney gives the approval.
+    if (d.status === "PENDING" && d.step_role === "ATTORNEY" && d.pre_approved_by)
+      return `<p class="muted">Checked by ${esc(d.pre_approved_by)} (QA) — the Attorney's approval.</p>
+        <button class="danger" onclick="Views.qaDecide('${qaId}','REJECT',this)">Send back</button>
+        <button onclick="Views.qaDecide('${qaId}','APPROVE',this)">Approve${isLetter ? " the letter" : ""}</button>`;
     if (d.status === "PENDING")
       return `${d.pre_approved_by ? `<p class="muted">Approved by the Attorney (${esc(d.pre_approved_by)}) — QA's final review.</p>` : ""}
         <button class="danger" onclick="Views.qaDecide('${qaId}','REJECT',this)">Send back</button>

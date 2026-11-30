@@ -215,6 +215,21 @@ class IdreClient:
         read (`wait_for_package`). Your state program may require one. The client's NPI must not be blocked. The
         disputed amount defaults to the sum of the claims' `disputed_cents`. The answer has `case_id`, `case_number` and whether a fee is due
         (`payment_required`); pay it with `pay_fees` or `pay_dispute`.
+
+        The filing is the program's filing packet, so it needs the same fields as the portal's form. Every claim needs
+        a `claim_number` and a `date_of_final_determination` (or `date_of_denial`). `details` must carry:
+
+            packet_provider_type   "Hospital", "Physician/Medical Group", … (or "Other" + provider_type_other)
+            health_plan            the plan's name
+            plan_type              e.g. "Medicaid", "Commercial HMO" (or "Other" + plan_type_other)
+            type_of_service        e.g. "Professional", "Facility" (or "Other" + type_of_service_other)
+            claims_submitted       number of claims (>= 1)
+            packet_documents_submitted  ["claim_forms", "denials_eobs", "florida_license", "final_determination_letter"]
+            certification_agreed   True, with certified_by_name, certified_by_title, certified_on (YYYY-MM-DD)
+            certified_signature    the signature as a data URL ("data:image/png;base64,…")
+
+        A missing one is refused with HTTP 400 "the filing packet is not complete"; the error's body lists each
+        problem (`IdreError.body["problems"]`).
         """
         claims = list(claims)
         total = sum(c.disputed_cents for c in claims) if disputed_amount_cents is None else disputed_amount_cents

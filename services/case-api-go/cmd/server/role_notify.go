@@ -260,6 +260,32 @@ func qaAcceptRoles(role string) []string {
 	return []string{role}
 }
 
+// qaStepRole: whose turn a pending draft is. Until its first check (the template's qa_pre_role) is done it is that
+// role's; then the approving role's (qa_role). Each is mapped through qaAcceptRoles, so a step a template gives the PM
+// is QA's (change log #14) -- the Dismissal's "PM first check" is QA's check, then the Attorney approves.
+func qaStepRole(qaRole, qaPreRole string, preDone bool) string {
+	role := qaRole
+	if qaPreRole != "" && !preDone {
+		role = qaPreRole
+	}
+	if acc := qaAcceptRoles(role); len(acc) > 0 {
+		return acc[0]
+	}
+	return role
+}
+
+// qaStepLabel: the role whose turn a step is, as a sentence names it ("QA", "the Attorney").
+func qaStepLabel(role string) string {
+	l := wfOwnerLabels[qaStepRole(role, "", true)]
+	if l == "" {
+		l = role
+	}
+	if l == "QA" {
+		return l
+	}
+	return "the " + l
+}
+
 // notifyQA tells whoever decides a QA step on caseID: the case's QA (and the PM) when the step is the PM's or
 // QA's, otherwise the role named -- through caseAlert, so the Tenant Admin and the Admin hear it too.
 func (s *server) notifyQA(r *http.Request, tenant, caseID, role, typ, body, link string) {
