@@ -13007,9 +13007,11 @@ ${canAct ? `<p class="muted" style="margin-top:6px">To act on a TPA's behalf, as
   async function claimsBox(id) {
     const box = document.getElementById("p-claims-box");
     if (!box) return;
-    let claims = [];
-    try { const r = await Api.program.claims(id); claims = r.claims || r || []; }
-    catch (e) { box.innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
+    let claims = [], det = {};
+    try {
+      const [r, cs] = await Promise.all([Api.program.claims(id), Api.cases.get(id).catch(() => ({}))]);
+      claims = r.claims || r || []; det = (cs && cs.details) || {};
+    } catch (e) { box.innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
     if (!claims.length) { box.innerHTML = `<p class="muted">No claims are recorded on this dispute yet.</p>`; return; }
     const bad = claims.filter((c) => c.status === "INELIGIBLE").length, edit = claimMarkRoles();
     const cents = (v) => v == null ? "—" : "$" + (Number(v) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -13017,8 +13019,15 @@ ${canAct ? `<p class="muted" style="margin-top:6px">To act on a TPA's behalf, as
     const t = (v) => (v == null || String(v).trim() === "") ? '<span class="muted">—</span>' : esc(v);
     const patient = (c) => [c.patient_first_name, c.patient_last_name].filter((x) => x && String(x).trim()).join(" ");
     const cols = 9 + (edit ? 1 : 0);
+    // The filing form asks for the provider and the CPT codes once for the whole dispute, not per claim: a claim
+    // without its own shows the dispute's, marked as such. Facility and denial reason are never asked for on the
+    // form -- they come only from an uploaded EOB or letter -- so they show only when a document supplied them.
+    const has = (v) => v != null && String(v).trim() !== "";
+    const fromFiling = (v) => `${esc(v)} <span class="muted claim-src">from the filing</span>`;
+    const caseProvider = [det.provider_legal_entity, det.provider_org].find(has) || "";
+    const caseCpt = (Array.isArray(det.cpt_codes) ? det.cpt_codes : String(det.cpt_codes || "").split(/[,;\s]+/)).filter(has).join(", ");
     // What the filing form (or a claims import) collected for each claim: the main facts in the row, the rest one
-    // click away. A dash is a field the filer left empty.
+    // click away. A dash is a field the form asks for that the filer left empty.
     box.innerHTML = `<p class="muted">${claims.length} claim${claims.length === 1 ? "" : "s"} · <b>${claims.length - bad} accepted</b>${bad ? ` · <b class="error">${bad} ineligible</b>` : ""}
         · <a href="javascript:void 0" onclick="Views.claimDetailAll(this)">show all details</a></p>
       <div class="table-wrap"><table class="claims-elig"><thead><tr><th></th><th>Claim</th><th>Patient</th><th>Type of service</th><th>Date of service</th>
@@ -13032,8 +13041,11 @@ ${canAct ? `<p class="muted" style="margin-top:6px">To act on a TPA's behalf, as
           ? `<button class="mini ghost" onclick="Views.claimMarkFn('${esc(id)}', '${esc(c.claim_number)}', false)">Accept again</button>`
           : `<button class="mini" onclick="Views.claimMarkFn('${esc(id)}', '${esc(c.claim_number)}', true)">Mark ineligible</button>`}</td>`;
         const facts = [["Date claim submitted", d(c.date_claim_submitted)], ["Date of denial", d(c.date_of_denial)],
-          ["Date of final determination", d(c.date_of_final_determination)], ["CPT / service code", t(c.cpt)],
-          ["Denial reason", t(c.denial_reason)], ["Provider", t(c.provider_name)], ["Facility", t(c.facility_name)],
+          ["Date of final determination", d(c.date_of_final_determination)],
+          ["CPT / service code", has(c.cpt) ? esc(c.cpt) : caseCpt ? fromFiling(caseCpt) : t("")],
+          ["Provider", has(c.provider_name) ? esc(c.provider_name) : caseProvider ? fromFiling(caseProvider) : t("")],
+          ...(has(c.denial_reason) ? [["Denial reason", esc(c.denial_reason)]] : []),
+          ...(has(c.facility_name) ? [["Facility", esc(c.facility_name)]] : []),
           ["Came from", t(c.evidence_location)], ["Added", d(c.created_at)]];
         return `<tr class="claim-row${no ? " claim-out" : ""}" data-claim-row="${i}">
             <td><button class="mini ghost claim-tgl" aria-expanded="false" aria-label="Show every detail of claim ${esc(c.claim_number)}" onclick="Views.claimDetail(this)">▸</button></td>
