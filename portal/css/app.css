@@ -1692,3 +1692,4 @@ th.has-tip{text-decoration:underline dotted;text-decoration-color:var(--border-s
 .claim-facts dd { margin: 1px 0 0; }
 /* a closed dispute on the Disputes list, beside its last stage */
 .badge.s-closed{background:var(--surface-canvas);color:var(--text-secondary);border:1px solid var(--border-subtle)}
+.claim-facts .claim-src{font-size:11px;margin-left:4px}
