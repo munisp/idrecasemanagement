@@ -58,6 +58,8 @@ type wfFacts struct {
 	AORConfirmedAt   time.Time
 	Act              map[string]wfAct  // latest timeline entry per type (signals)
 	Letter           map[string]string // template -> status of its latest draft
+	LetterPreDone    map[string]bool   // template -> its latest draft's first check (qa_pre_role) is done
+	QAPreRole        map[string]string // template -> the role that checks it before its QA role approves (program config)
 	HasOutcome       bool              // the Admin recorded the outcome and party billed
 	ReviewerSends    bool              // an approved draft goes back to its drafter to send
 	ReviewInvoice    bool              // an invoice other than the initial fee exists
@@ -124,6 +126,11 @@ func buildWorkflowSteps(f wfFacts) []wfStep {
 		}
 		st := f.Letter[tpl]
 		sent := st == "SENT"
+		// A template with a first check (the Dismissal: QA checks, then the Attorney approves): the QA step is whoever's
+		// turn it is, so the case doesn't tell the Attorney to act on a draft QA hasn't checked yet.
+		if pre := f.QAPreRole[tpl]; pre != "" && st == "PENDING" && !f.LetterPreDone[tpl] {
+			qaRole = qaStepRole(qaRole, pre, false)
+		}
 		add("letter:"+tpl, "Draft the "+label, drafter, "letter:"+tpl, sent || st == "PENDING" || st == "APPROVED",
 			"Compose it in Correspondence; it is held for QA, not sent.")
 		if f.ReviewerSends {
@@ -478,7 +485,7 @@ func wfDecide(steps []wfStep, action string, firstLetterSent bool) string {
 }
 
 func (s *server) workflowFacts(ctx context.Context, tenant, caseID string) (wfFacts, error) {
-	f := wfFacts{Dates: map[string]string{}, Act: map[string]wfAct{}, Letter: map[string]string{}}
+	f := wfFacts{Dates: map[string]string{}, Act: map[string]wfAct{}, Letter: map[string]string{}, LetterPreDone: map[string]bool{}, QAPreRole: map[string]string{}}
 	tbl := sanitizeTenant(tenant)
 	var details, dates map[string]any
 	var internal *string
@@ -529,12 +536,25 @@ func (s *server) workflowFacts(ctx context.Context, tenant, caseID string) (wfFa
 	// The latest draft of each template decides its state; a rejected draft
 	// puts the letter back to "not drafted".
 	if rows, err := s.db.Query(ctx, `
-		SELECT DISTINCT ON (artifact) artifact, status FROM public.qa_reviews
+		SELECT DISTINCT ON (artifact) artifact, status, coalesce(pre_approved_by,'') <> '' FROM public.qa_reviews
 		WHERE tenant=$1 AND case_id=$2 AND coalesce(channel,'email')='email' ORDER BY artifact, created_at DESC`, tenant, caseID); err == nil {
 		for rows.Next() {
 			var tpl, st string
-			if rows.Scan(&tpl, &st) == nil {
+			var pre bool
+			if rows.Scan(&tpl, &st, &pre) == nil {
 				f.Letter[tpl] = st
+				f.LetterPreDone[tpl] = pre
+			}
+		}
+		rows.Close()
+	}
+	if rows, err := s.db.Query(ctx, `
+		SELECT t->>'key', t->>'qa_pre_role' FROM public.program_rules, jsonb_array_elements(config->'correspondence'->'templates') t
+		WHERE tenant=$1 AND coalesce(t->>'qa_pre_role','') <> ''`, tenant); err == nil {
+		for rows.Next() {
+			var tpl, pre string
+			if rows.Scan(&tpl, &pre) == nil {
+				f.QAPreRole[tpl] = pre
 			}
 		}
 		rows.Close()

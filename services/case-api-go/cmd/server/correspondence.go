@@ -591,17 +591,35 @@ func (s *server) qaQueue(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.queryRows(r, fmt.Sprintf(`
 		SELECT q.id, q.case_id, q.artifact, q.channel, q.subject, q.status, q.drafted_by, q.created_at,
 		       c.open_negotiation_end, c.offer_window_ends_at,
-		       CASE WHEN q.artifact='final_order_rationale' AND coalesce(q.pre_approved_by,'')='' THEN 'ATTORNEY' ELSE '' END AS awaiting
+		       CASE WHEN q.artifact='final_order_rationale' AND coalesce(q.pre_approved_by,'')='' THEN 'ATTORNEY' ELSE '' END AS awaiting,
+		       coalesce(q.pre_approved_by,'') AS pre_approved_by
 		FROM public.qa_reviews q
 		LEFT JOIN tenant_%s.cases c ON c.id::text = q.case_id
-		WHERE q.tenant=$1 AND q.status='PENDING' %s
+		WHERE q.tenant=$1 AND q.status='PENDING'
 		ORDER BY q.created_at DESC -- the latest on top; each draft shows its case's statutory date
 		`,
-		sanitizeTenant(tenant), qaQueueScope(p)), tenant)
+		sanitizeTenant(tenant)), tenant)
 	if err != nil {
 		http.Error(w, `{"error":"db"}`, http.StatusInternalServerError)
 		return
 	}
+	// Each draft goes to whoever's turn it is (step_role): the Attorney's queue holds the drafts waiting for the
+	// Attorney -- the decision letter's first check, and the Dismissal once QA has checked it -- and QA's leaves them
+	// out. The scope used to name the decision letter alone, so a Dismissal waiting for the Attorney was in nobody's
+	// queue but the PM's.
+	roles := s.qaTemplateRoles(r, tenant)
+	kept := rows[:0]
+	for _, row := range rows {
+		artifact, _ := row["artifact"].(string)
+		pre, _ := row["pre_approved_by"].(string)
+		tr := roles[artifact]
+		step := qaStepRole(tr[0], tr[1], pre != "")
+		row["step_role"] = step
+		if qaQueueShows(p, step) {
+			kept = append(kept, row)
+		}
+	}
+	rows = kept
 	// Aging: a PENDING draft older than qaAgingHours is stuck, not queued —
 	// flag it so the queue screen (and the dashboard rollup) can tell a
 	// 3-day-old draft from a 3-hour-old one. Same escalation pattern as
@@ -641,22 +659,34 @@ func (s *server) qaQueue(w http.ResponseWriter, r *http.Request) {
 // Coder sends it. They see only their own drafts in the QA gate.
 var qaDraftOnlyRoles = []string{"CODER", "NURSE_PHYSICIAN", "DOCTOR", "NURSE"}
 
-// qaQueueScope (change log #14): an Attorney's queue is the decision letters waiting for their check; QA's leaves
-// out the decision letters still with the Attorney. The PM, the Admin and the admins see every pending draft.
-func qaQueueScope(p principal) string {
+// qaQueueShows (change log #14): an Attorney's queue is the drafts whose turn is the Attorney's; QA's leaves those out.
+// The PM, the Admin and the admins see every pending draft.
+func qaQueueShows(p principal, stepRole string) bool {
 	if hasAnyRole(p, "PM", "CASE_MANAGER", "FEDERAL_ADMIN", "PLATFORM_ADMIN") || contains(p.Roles, "TENANT_ADMIN") {
-		return ""
+		return true
 	}
 	attorney, qa := contains(p.Roles, "ATTORNEY"), contains(p.Roles, "QA")
 	switch {
 	case attorney && qa:
-		return ""
+		return true
 	case attorney:
-		return "AND q.artifact='final_order_rationale' AND coalesce(q.pre_approved_by,'')=''"
+		return stepRole == "ATTORNEY"
 	case qa:
-		return "AND NOT (q.artifact='final_order_rationale' AND coalesce(q.pre_approved_by,'')='')"
+		return stepRole != "ATTORNEY"
 	}
-	return ""
+	return true
+}
+
+// qaTemplateRoles: artifact -> {qa_role, qa_pre_role} from the program's templates, plus the decision letter
+// (final_order_rationale: the Attorney checks it, then QA reviews it -- change log #14).
+func (s *server) qaTemplateRoles(r *http.Request, tenant string) map[string][2]string {
+	out := map[string][2]string{"final_order_rationale": {"QA", "ATTORNEY"}}
+	for _, t := range s.corrTemplates(r, tenant) {
+		if t.QARole != "" || t.QAPreRole != "" {
+			out[t.Key] = [2]string{t.QARole, t.QAPreRole}
+		}
+	}
+	return out
 }
 
 // qaQueueOwn: the QA gate for a drafter -- their own drafts awaiting review, the approved ones waiting for them to
@@ -706,6 +736,12 @@ func (s *server) qaGet(w http.ResponseWriter, r *http.Request) {
 	}
 	// What the reviewer previews besides the text: a letter's own PDF, and the documents an email's links carry.
 	q := rows[0]
+	if st, _ := q["status"].(string); st == "PENDING" {
+		a, _ := q["artifact"].(string)
+		pre, _ := q["pre_approved_by"].(string)
+		tr := s.qaTemplateRoles(r, tenant)[a]
+		q["step_role"] = qaStepRole(tr[0], tr[1], pre != "")
+	}
 	caseID, _ := q["case_id"].(string)
 	artifact, _ := q["artifact"].(string)
 	docs := []map[string]any{}
@@ -907,7 +943,7 @@ func (s *server) qaDecision(w http.ResponseWriter, r *http.Request) {
 	firstCheck := qaPreRole != "" && status == "PENDING" && preDone == ""
 	if firstCheck && !hasAnyRole(p, append(qaAcceptRoles(qaPreRole), "FEDERAL_ADMIN", "PLATFORM_ADMIN")...) {
 		writeJSON(w, http.StatusForbidden, map[string]string{
-			"error": fmt.Sprintf("forbidden: the %s checks this draft first, then the %s approves it", wfOwnerLabels[qaPreRole], wfOwnerLabels[qaRole])})
+			"error": fmt.Sprintf("forbidden: %s checks this draft first, then %s approves it", qaStepLabel(qaPreRole), qaStepLabel(qaRole))})
 		return
 	}
 	// Two-stage QA: until the first role has checked the draft, an APPROVE
@@ -920,13 +956,13 @@ func (s *server) qaDecision(w http.ResponseWriter, r *http.Request) {
 		if pre == "" {
 			if !hasAnyRole(p, append(qaAcceptRoles(qaPreRole), "FEDERAL_ADMIN", "PLATFORM_ADMIN")...) {
 				writeJSON(w, http.StatusForbidden, map[string]string{
-					"error": fmt.Sprintf("forbidden: the %s checks this draft first, then the %s approves and sends it", wfOwnerLabels[qaPreRole], wfOwnerLabels[qaRole])})
+					"error": fmt.Sprintf("forbidden: %s checks this draft first, then %s approves and sends it", qaStepLabel(qaPreRole), qaStepLabel(qaRole))})
 				return
 			}
 			_, _ = s.db.Exec(r.Context(),
 				`UPDATE public.qa_reviews SET pre_approved_by=$3, pre_approved_at=now() WHERE tenant=$1 AND id=$2`, tenant, qid, displayName(p))
 			s.logActivity(r.Context(), tenant, caseID, "QA_FIRST_CHECK",
-				fmt.Sprintf("%s checked by %s — now with the %s for approval", subject, displayName(p), wfOwnerLabels[qaRole]))
+				fmt.Sprintf("%s checked by %s — now with %s for approval", subject, displayName(p), qaStepLabel(qaRole)))
 			s.logAudit(r.Context(), tenant, caseID, "QA_FIRST_CHECK", withQA(map[string]any{"by": p.Subject, "decided_as": qaPreRole}))
 			if artifact == "final_order_rationale" {
 				// The Attorney approved the decision letter: QA is told, and the workflow hears the Attorney's review
@@ -939,10 +975,11 @@ func (s *server) qaDecision(w http.ResponseWriter, r *http.Request) {
 				s.logActivity(r.Context(), tenant, caseID, "ATTORNEY_REVIEW_COMPLETE", "Decision letter approved by the Attorney ("+displayName(p)+")")
 			} else {
 				s.notifyQA(r, tenant, caseID, qaRole, "QA_REVIEW",
-					fmt.Sprintf("%s draft on case %s has passed the %s's check and awaits your approval", artifact, caseID, wfOwnerLabels[qaPreRole]), "#/qa")
+					fmt.Sprintf("Case %s: the %s draft has passed %s's check and awaits your approval", s.caseNumberOf(r.Context(), tenant, caseID),
+						templateWords(artifact), qaStepLabel(qaPreRole)), "#/qa")
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"status": "PENDING", "first_check": "recorded",
-				"next": "awaiting " + wfOwnerLabels[qaRole] + " approval"})
+				"next": "awaiting " + strings.TrimPrefix(qaStepLabel(qaRole), "the ") + " approval"})
 			return
 		}
 		if pre == displayName(p) && !wfIsAdmin(p) {
@@ -1040,11 +1077,11 @@ func (s *server) qaDecision(w http.ResponseWriter, r *http.Request) {
 				fmt.Sprintf("The letter %q passed QA.", subject), "#/cases/"+caseID)
 		}
 		if firstCheck && in.Decision == "REJECT" { // the Attorney's send-back: the PM hears of it (its drafter was told above)
-		s.notifyRoles(r, tenant, caseID, "REVISIONS_REQUESTED", fmt.Sprintf("Case %s: the %s sent the %s back to its drafter%s",
-			s.caseNumberOf(r.Context(), tenant, caseID), wfOwnerLabels[qaPreRole], templateWords(artifact), orDash(" — "+in.Note)))
-	} else {
-		s.notifyOnQA(r, tenant, caseID, artifact, in.Decision, in.Note) // change log #24d
-	}
+			s.notifyRoles(r, tenant, caseID, "REVISIONS_REQUESTED", fmt.Sprintf("Case %s: %s sent the %s back to its drafter%s",
+				s.caseNumberOf(r.Context(), tenant, caseID), qaStepLabel(qaPreRole), templateWords(artifact), orDash(" — "+in.Note)))
+		} else {
+			s.notifyOnQA(r, tenant, caseID, artifact, in.Decision, in.Note) // change log #24d
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"status": newStatus, "letter": true})
 		return
 	}

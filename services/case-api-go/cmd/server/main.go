@@ -1979,11 +1979,18 @@ func (s *server) deliverCaseSignal(w http.ResponseWriter, r *http.Request, tenan
 	}
 	// Close and refund is for a paid filing whose packet never completed; once the packet is in, the case goes on.
 	if signal == "REFUND_APPROVED" {
-		var packetIn bool
-		_ = s.db.QueryRow(r.Context(), fmt.Sprintf(`SELECT coalesce(program_dates->>'packet_complete_at','') <> '' FROM tenant_%s.cases WHERE id=$1`,
-			sanitizeTenant(tenant)), id).Scan(&packetIn)
+		var packetIn, outreach bool
+		_ = s.db.QueryRow(r.Context(), fmt.Sprintf(`SELECT coalesce(program_dates->>'packet_complete_at','') <> '',
+			coalesce(program_dates->>'outreach_at','') <> '' FROM tenant_%s.cases WHERE id=$1`,
+			sanitizeTenant(tenant)), id).Scan(&packetIn, &outreach)
 		if packetIn {
 			http.Error(w, `{"error":"the filing packet is complete, so this case goes on to its review — it can't be closed for a refund"}`, http.StatusConflict)
+			return false
+		}
+		// The refund path starts with the outreach to the filer (SOP): the workflow only acts on Close and refund once
+		// the outreach is recorded. Accepting it earlier answered "done" while the case sat unchanged.
+		if !outreach {
+			http.Error(w, `{"error":"record the outreach to the filer first (Outreach to the filer); Close and refund follows it"}`, http.StatusConflict)
 			return false
 		}
 	}
