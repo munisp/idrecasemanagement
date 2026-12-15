@@ -13091,5 +13091,176 @@ ${canAct ? `<p class="muted" style="margin-top:6px">To act on a TPA's behalf, as
     } catch (e) { UI.toast(e.message, { kind: "warn", duration: 9000 }); }
   }
 
-  return { claimMarkFn, claimDetail, claimDetailAll, savePacketForm, npiReviewDecideFn, claim, assignToMe, exclusionDecideFn, dashboard, cases, caseDetail, newDispute, sortCases, voice, reports, showAnalysis, retryAnalysis, check, assign, unassign, unassignHelper, letter, saveCurrentView, escalate, relate, feeTransfer, peek, askGraph, rptSlaFilter, voiceIntakeFilter, voiceLogFilter, settleInvoice, qaQueue, qaReview, qaDecide, intake, intakeFilter, intakeFiledWithFilter, newIntake, advanceIntake, deliverables, submitDeliverable, requestDeliverable, finance, payInvoice, moveDoc, downloadDoc, downloadZip, rulesAdmin, rulesAuditFilter, ruleEdit, ruleDelete, rulesSave, bindRulesAdmin, uploadCheck, clearCheck, requestRescan, copilotBrief, copilotDraftQA, copilotPropose, copilotDecideBatch, assistant, assistantChip, mountAssistantFab, handleAssistantMessage, asstQaDecide, asstShareAdd, asstShareRemove, assistantTool, asstRequestUpload, asstCheck, asstSendMail, asstClearCheck, corrTemplateBody, timeAdd, inbox, inboxOpen, inboxAttachment, inboxCompose, inboxSend, inboxFilesPicked, inboxOutlookConnect, inboxOutlookSync, inboxOutlookDisconnect, inboxFolder, inboxFilter, inboxMore, myTimesheet, myTimeRange, myTimeListBox, myTimeAdd, myTimeEditStart, myTimeSave, myTimeDel, timeReport, templatesPage, tplShowTab, tplEdit, tplSlug, tplInsert, tplSave, tplDelete, tplPreview, tplHistory, tplUsageDefault, tplUsageAdd, tplUsageRemove, corrTemplatesFor, timeReportRun, timeReportPreset, timeReportDates, timeReportReset, timeReportPick, timeReportTab, timeReportSend, timeReportCsv, timeRateSet, asstTimeAdd, bulkIntakeFile, bulkIntakeSubmit, createTenantFlow, renameTenantFlow, createFederalAdminFlow, addTenantStaffFlow, teamAdmin, autoAssignToggle, autoAssignRotation, autoAssignRole, autoAssignBacklog, staffFilter, staffOpen, setStaffEnabled, deleteStaffMember, auditLog, opsDashboard, billingInvoices, billingGen, billingActFn, billingDetail, billingExportFn, billingPayForm, billingPayRun, billingFilter: (f) => billingList({ status: f.status.value, start: f.start.value, end: f.end.value }), arapView, arapRecord, arapSettle, arapVoid, arapApFilter, arapArFilter, arapNacha, arapNachaFile, reconView, reconImportRun, reconFetchRun, reconMatchRun, reconOpen, reconResolveFn, reconBatchFilter, flReportFn, checksView, checksFilter: (st) => checksBox(st), checkUploadFn, checkOpen, checkClearFn, checkMatchFn, tpaView, tpaClaimFn, tpaUnlinkFn, tpaInviteCodeFn, tpaAddClientFn, tpaTeamAddFn, tpaTeamRoleFn, tpaTeamRemoveFn, tpaGroupAddFn, tpaGroupRenameFn, tpaGroupStatusFn, tpaClientGroupFn, tpaClientStatusFn, tpaFileFn, tpaDashBox, tpaProvClick, tpaCasesFilter, tpaEditDisputeFn, tpaAdminStatusFn, tpaBulkFile, tpaBulkSubmit, tpaBatchesBox, tpaBatchDetail, mailLog, mailLogFilter, mailLogBody, mailFileToCase, mailRejectHeld, orgSendersBox, orgSenderAdd, orgSenderRemove, caseSenderAdd, caseSenderRemove, caseReplyCodeRotate, programSendersBox, programSenderAdd, programSenderRemove, mailLogAttachment, companyOutlookConnect, companyOutlookSync, companyOutlookDisconnect, copyText, mailSetup, systemMailSave, saveReviewNote, saveDisputeSummary, saveCostEstimate, setOpenedDateFn, confirmAor, eligChecklist, wfAct, wfAnytime, fwaAct, saveContractDates, myTimePromptFill, saveCaseInfo, saveMailRecipients, qaSendFn, flAdhocFn, era835Fn, correctField, correctCheck, paymentsView, payTabFn, payHistoryFilter, railRoutingCheck, railAccountAddFn, railAccountDelFn, railDownload, railAchDebitFn, railWireFn, railIclFn, railMetro2Fn, railReturnsFn, railFileDetailFn, railScreenFn, screenListFn, screenMore, railAttachAuthFn, offerForm, determinationForm, caseOffers, queueView, pmQueueView, partyCases, partyCaseDetail, partyInviteForm, batchableModal, insightsView, featuresAdmin, billingFilter: (f) => billingList(f.status.value), tpaLetterUploadFn, tpaLetterGetFn, tpaLetterRemoveFn, tpaFilingOpen, tpaFilingEdit, tpaFilingCancel, tpaFilingSave, tpaFilingWithdraw, caseChangeDecideFn, draftDiscard, draftNewFn, draftOpenFn, draftsTabOpen, draftsTabNew, draftsTabDiscard, docReqFilterFn, tpaPickToggle, tpaPickGroup, tpaPickClear, tpaPickPay, tpaFilePacketClient, disputeDocAddFn, tpaOnboardingBox, tpaClientSelect, tpaFinanceExport, tpaTeamClientFn, moreDocsAdd, docReqPermissionFn, claimsCsvUpload, claimsCsvTemplate, tpaClientAddOpen, tpaGroupAddOpen, tpaClientFilter, tpaClientToggle, tpaFileFor, tpaFileDocsStart, tpaFileDocsUse, tpaFileDocsReset, tpaImportFn, tpaProfileForm, tpaPaymentForm, tpaPackageStart, tpaPackageBox, tpaSlotUpload, tpaSlotRemove, tpaMergedFn, tpaZipFn, hpView, hpBoot, hpClaimFn, hpAddPartyFn, hpOnboardingBox, hpImportFn, hpProfileForm, hpPaymentForm, hpPackageStart, hpPackageBox, hpSlotUpload, hpMergedFn, hpZipFn, hpFileFn, hpAdminBox, hpAdminStatusFn, railShowGenerated, hpUnlinkFn, onbReviewOpen, onbReviewDecide, filingPackagesFilter, tpaBulkDisputesFn, tpaBdBatchesBox, tpaBdReport, tpaTab, tpaPkgClose, tpaBdPay, tpaFeesPay, tpaBdTemplate, tpaBdSample, respondOpen, respondDocOpen, respondUploadFn, respondSubmitFn, respondOptOutFn, hpTab, tpaBdToggle, tpaBdItem, orgAuditBox, payDisputeFn, payClientFn, hpFeesPay, tpaMethodAdd, tpaMethodRemove, tpaProvToggle, orgAuditPage, docReqNew, docReqClose, docReqPage, orgDocReqBox, docReqUploadFn, docReqSubmitFn, rebrandTenantFlow, finChecksFilter, resolveUnappliedFn, tpaPayFilter, respondFilterFor, myActivityPage, auditMineToggle, orgGo, orgDocsDownload, sentRecordOpen, sentDocGetFn, docReqExtensionFn, previewDoc, previewCaseDoc, previewSentDoc, corrPreviewFn, mailTrackerFilter, qaDraftQualityBox, filePrefillFn, corrFillRecipientsFn: corrFillRecipients, intakeStepGo, productivity, productivityDetail, attentionGo, docReview, docAck, saveRespondent, openFilingPacket, finalOrderCopyRequested, archiveCaseFn, tpaStaffLetterAddFn, tpaStaffLetterGetFn, tpaStaffLetterRemoveFn, invSplit, tpaWithdrawFn, reviewerAddFn, reviewerRemoveFn };
+  // ---- Appeal management (ATTORNEY + PM only) ---------------------------------
+  // Server-side flow: RECEIVED -> ATTORNEY_NOTIFIED -> DOCS_COLLECTED ->
+  // UPLOADED_FOR_REVIEW -> IN_REVIEW -> CLOSED_*. Mirrored here only to render
+  // the legal next steps; the API re-validates every transition.
+  const APPEAL_FLOW = {
+    RECEIVED: ["ATTORNEY_NOTIFIED", "CLOSED_WITHDRAWN"],
+    ATTORNEY_NOTIFIED: ["DOCS_COLLECTED", "CLOSED_WITHDRAWN"],
+    DOCS_COLLECTED: ["UPLOADED_FOR_REVIEW", "CLOSED_WITHDRAWN"],
+    UPLOADED_FOR_REVIEW: ["IN_REVIEW", "CLOSED_WITHDRAWN"],
+    IN_REVIEW: ["CLOSED_UPHELD", "CLOSED_RESOLVED", "CLOSED_WITHDRAWN"],
+  };
+  const APPEAL_STATUSES = ["RECEIVED", "ATTORNEY_NOTIFIED", "DOCS_COLLECTED", "UPLOADED_FOR_REVIEW", "IN_REVIEW", "CLOSED_UPHELD", "CLOSED_RESOLVED", "CLOSED_WITHDRAWN"];
+
+  const appealClock = (label, iso, breached) => {
+    if (!iso) return "";
+    const left = Math.round((new Date(iso) - Date.now()) / 3600000);
+    const cls = breached ? "breached" : left <= 4 ? "warn" : "ok";
+    const txt = breached ? `breached ${fmtDate(iso)}` : left >= 0 ? `${left}h left` : fmtDate(iso);
+    return `<span class="sla ${cls}" title="${esc(label)} deadline ${esc(fmtDate(iso))}">◷ ${esc(label)}: ${esc(txt)}</span>`;
+  };
+
+  function appealsView() {
+    if (!can("ATTORNEY", "PM"))
+      return `<div class="view-head"><h1>Appeals</h1></div><p class="muted">Appeals are restricted to the attorney and program manager roles.</p>`;
+    afterRender(appealsBox);
+    return `<div class="view-head"><h1>Appeals</h1>
+      <span class="muted">newest appeal notice first · deadlines from the tenant's appeal rules</span></div>
+      <form class="inline-form" onsubmit="event.preventDefault(); Views.appealFilter(this)">
+        <select name="status"><option value="">All open + closed</option>
+          ${APPEAL_STATUSES.map((s) => `<option value="${s}">${esc(s.replace(/_/g, " "))}</option>`).join("")}</select>
+        <button class="mini">Filter</button></form>
+      <details class="card" style="margin-bottom:.6em"><summary>Record an appeal manually (no mailbox notice)</summary>
+        <form class="inline-form" onsubmit="event.preventDefault(); Views.appealCreateFn(this)">
+          <input name="from" placeholder="sender email" required />
+          <input name="subject" placeholder="subject" required style="min-width:16em" />
+          <input name="case_number" placeholder="case number (optional)" />
+          <select name="language"><option value="en">English</option><option value="es">Español</option></select>
+          <button class="mini">Record appeal</button></form></details>
+      <div id="appeals-list"><p class="muted">Loading…</p></div>`;
+  }
+
+  let appealFilterState = "";
+
+  function appealFilter(form) {
+    appealFilterState = form.status.value || "";
+    appealsBox();
+  }
+
+  async function appealsBox() {
+    const box = document.getElementById("appeals-list");
+    if (!box) return;
+    try {
+      const r = await Api.appeals.list(appealFilterState);
+      const as = r.appeals || [];
+      if (!as.length) { box.innerHTML = `<p class="muted">No appeals recorded yet.</p>`; return; }
+      box.innerHTML = `<table class="grid"><thead><tr>
+          <th>Appeal</th><th>Status</th><th>From / subject</th><th>Case</th><th>Attorney</th><th>Received</th><th>Deadlines</th>
+        </tr></thead><tbody>${as.map((a) => {
+          const d = a.deadlines || {};
+          return `<tr class="clickable" onclick="location.hash='#/appeals/${esc(a.id)}'">
+            <td><b>${esc(a.appeal_number)}</b><br><span class="muted">${esc(a.source)}${a.language && a.language !== "en" ? " · " + esc(a.language) : ""}</span></td>
+            <td>${badge(a.status)}</td>
+            <td>${esc(a.from || "—")}<br><span class="muted">${esc((a.subject || "").slice(0, 80))}</span></td>
+            <td>${a.case_number ? `<a href="#/cases/${esc(a.case_id)}" onclick="event.stopPropagation()">${esc(a.case_number)}</a>` : '<span class="muted">unlinked</span>'}</td>
+            <td>${esc(a.assigned_attorney || "—")}</td>
+            <td>${fmtDate(a.received_at)}</td>
+            <td>${appealClock("notify", d.attorney_notify_by, d.attorney_notify_breached)}
+                ${appealClock("collect", d.docs_collect_by, d.docs_collect_breached)}
+                ${appealClock("upload", d.upload_by, d.upload_breached)}</td></tr>`;
+        }).join("")}</tbody></table>`;
+    } catch (e) { box.innerHTML = err(e); }
+  }
+
+  async function appealCreateFn(form) {
+    const btn = form.querySelector("button");
+    await UI.run(btn, async () => {
+      try {
+        const r = await Api.appeals.create({
+          from: form.from.value.trim(), subject: form.subject.value.trim(),
+          case_number: form.case_number.value.trim(), language: form.language.value,
+        });
+        UI.toast(r.created ? `Appeal ${r.appeal_number} recorded — attorney notified` : `Already recorded as ${r.appeal_number}`);
+        appealsBox();
+      } catch (e) { UI.toast(e.message, { kind: "warn" }); }
+    }, "…");
+  }
+
+  function appealDetail(id) {
+    if (!can("ATTORNEY", "PM"))
+      return `<div class="view-head"><h1>Appeal</h1></div><p class="muted">Appeals are restricted to the attorney and program manager roles.</p>`;
+    afterRender(() => appealDetailBox(id));
+    return `<div class="view-head"><h1>Appeal</h1>
+      <a href="#/appeals" class="mini">← all appeals</a></div><div id="appeal-detail"><p class="muted">Loading…</p></div>`;
+  }
+
+  async function appealDetailBox(id) {
+    const box = document.getElementById("appeal-detail");
+    if (!box) return;
+    try {
+      const a = await Api.appeals.get(id);
+      const next = APPEAL_FLOW[a.status] || [];
+      const docs = a.documents || [];
+      const events = a.events || [];
+      box.innerHTML = `
+        <div class="card"><h2>${esc(a.appeal_number)} ${badge(a.status)}</h2>
+          <p><span class="muted">From</span> ${esc(a.from || "—")} · <span class="muted">subject</span> ${esc(a.subject || "—")}</p>
+          <p><span class="muted">Received</span> ${fmtDate(a.received_at)} · <span class="muted">language</span> ${esc(a.language || "en")}
+             · <span class="muted">source</span> ${esc(a.source)}</p>
+          <p><span class="muted">Case</span> ${a.case_number
+            ? `<a href="#/cases/${esc(a.case_id)}">${esc(a.case_number)}</a>`
+            : `<span class="muted">unlinked</span>
+               <form class="inline-form" style="display:inline" onsubmit="event.preventDefault(); Views.appealLinkFn('${esc(id)}', this)">
+                 <input name="case_number" placeholder="case number" required /><button class="mini">Link</button></form>`}
+             · <span class="muted">attorney</span> ${esc(a.assigned_attorney || "—")}
+             <form class="inline-form" style="display:inline" onsubmit="event.preventDefault(); Views.appealAssignFn('${esc(id)}', this)">
+               <input name="attorney_sub" placeholder="reassign (user id)" required /><button class="mini">Assign</button></form></p>
+          ${a.ceze_receipt ? `<p><span class="muted">Review-system receipt</span> <code>${esc(a.ceze_receipt)}</code></p>` : ""}
+          <p><span class="muted">Timeline</span> notified ${fmtDate(a.attorney_notified_at)} · collected ${fmtDate(a.docs_collected_at)}
+             · uploaded ${fmtDate(a.uploaded_at)} · review ${fmtDate(a.review_started_at)} · closed ${fmtDate(a.closed_at)}</p>
+          ${a.body ? `<details><summary>Notice text</summary><pre class="wrap">${esc(a.body)}</pre></details>` : ""}
+          ${next.length ? `<form class="inline-form" onsubmit="event.preventDefault(); Views.appealTransitionFn('${esc(id)}', this)">
+            <select name="to">${next.map((s) => `<option value="${s}">${esc(s.replace(/_/g, " "))}</option>`).join("")}</select>
+            <button class="primary">Move</button></form>` : `<p class="muted">This appeal is closed.</p>`}
+        </div>
+        <div class="card"><h3>Documents (${docs.length})</h3>
+          ${docs.length ? `<table class="grid"><thead><tr><th>File</th><th>Type</th><th>Size</th><th>SHA-256</th><th>Source</th><th>Sealed</th></tr></thead>
+            <tbody>${docs.map((d) => `<tr><td>${esc(d.filename || "—")}</td><td>${esc(d.content_type || "—")}</td>
+              <td>${d.size_bytes ?? "—"}</td><td><code>${esc((d.sha256 || "").slice(0, 16))}</code></td>
+              <td>${esc(d.source)}</td><td>${d.sealed ? "yes" : "no"}</td></tr>`).join("")}</tbody></table>`
+          : `<p class="muted">No attachments came with this notice.</p>`}
+        </div>
+        <div class="card"><h3>Events</h3>
+          <ul class="timeline">${events.map((e) => `<li><b>${esc(e.type)}</b> — ${esc(e.body)}
+            <span class="muted">${esc(e.actor)} · ${fmtDate(e.at)}</span></li>`).join("")}</ul>
+        </div>`;
+    } catch (e) { box.innerHTML = err(e); }
+  }
+
+  async function appealTransitionFn(id, form) {
+    const btn = form.querySelector("button");
+    await UI.run(btn, async () => {
+      try {
+        await Api.appeals.transition(id, form.to.value);
+        UI.toast(`Moved to ${form.to.value.replace(/_/g, " ")}`);
+        appealDetailBox(id);
+      } catch (e) { UI.toast(e.message, { kind: "warn" }); }
+    }, "…");
+  }
+
+  async function appealAssignFn(id, form) {
+    const btn = form.querySelector("button");
+    await UI.run(btn, async () => {
+      try {
+        await Api.appeals.assign(id, form.attorney_sub.value.trim());
+        UI.toast("Reassigned — attorney notified");
+        appealDetailBox(id);
+      } catch (e) { UI.toast(e.message, { kind: "warn" }); }
+    }, "…");
+  }
+
+  async function appealLinkFn(id, form) {
+    const btn = form.querySelector("button");
+    await UI.run(btn, async () => {
+      try {
+        await Api.appeals.link(id, form.case_number.value.trim());
+        UI.toast("Case linked");
+        appealDetailBox(id);
+      } catch (e) { UI.toast(e.message, { kind: "warn" }); }
+    }, "…");
+  }
+
+  return { claimMarkFn, claimDetail, claimDetailAll, savePacketForm, npiReviewDecideFn, claim, assignToMe, exclusionDecideFn, dashboard, cases, caseDetail, newDispute, sortCases, voice, reports, showAnalysis, retryAnalysis, check, assign, unassign, unassignHelper, letter, saveCurrentView, escalate, relate, feeTransfer, peek, askGraph, rptSlaFilter, voiceIntakeFilter, voiceLogFilter, settleInvoice, qaQueue, qaReview, qaDecide, intake, intakeFilter, intakeFiledWithFilter, newIntake, advanceIntake, deliverables, submitDeliverable, requestDeliverable, finance, payInvoice, moveDoc, downloadDoc, downloadZip, rulesAdmin, rulesAuditFilter, ruleEdit, ruleDelete, rulesSave, bindRulesAdmin, uploadCheck, clearCheck, requestRescan, copilotBrief, copilotDraftQA, copilotPropose, copilotDecideBatch, assistant, assistantChip, mountAssistantFab, handleAssistantMessage, asstQaDecide, asstShareAdd, asstShareRemove, assistantTool, asstRequestUpload, asstCheck, asstSendMail, asstClearCheck, corrTemplateBody, timeAdd, inbox, inboxOpen, inboxAttachment, inboxCompose, inboxSend, inboxFilesPicked, inboxOutlookConnect, inboxOutlookSync, inboxOutlookDisconnect, inboxFolder, inboxFilter, inboxMore, myTimesheet, myTimeRange, myTimeListBox, myTimeAdd, myTimeEditStart, myTimeSave, myTimeDel, timeReport, templatesPage, tplShowTab, tplEdit, tplSlug, tplInsert, tplSave, tplDelete, tplPreview, tplHistory, tplUsageDefault, tplUsageAdd, tplUsageRemove, corrTemplatesFor, timeReportRun, timeReportPreset, timeReportDates, timeReportReset, timeReportPick, timeReportTab, timeReportSend, timeReportCsv, timeRateSet, asstTimeAdd, bulkIntakeFile, bulkIntakeSubmit, createTenantFlow, renameTenantFlow, createFederalAdminFlow, addTenantStaffFlow, teamAdmin, autoAssignToggle, autoAssignRotation, autoAssignRole, autoAssignBacklog, staffFilter, staffOpen, setStaffEnabled, deleteStaffMember, auditLog, opsDashboard, billingInvoices, billingGen, billingActFn, billingDetail, billingExportFn, billingPayForm, billingPayRun, billingFilter: (f) => billingList({ status: f.status.value, start: f.start.value, end: f.end.value }), arapView, arapRecord, arapSettle, arapVoid, arapApFilter, arapArFilter, arapNacha, arapNachaFile, reconView, reconImportRun, reconFetchRun, reconMatchRun, reconOpen, reconResolveFn, reconBatchFilter, flReportFn, checksView, checksFilter: (st) => checksBox(st), checkUploadFn, checkOpen, checkClearFn, checkMatchFn, tpaView, tpaClaimFn, tpaUnlinkFn, tpaInviteCodeFn, tpaAddClientFn, tpaTeamAddFn, tpaTeamRoleFn, tpaTeamRemoveFn, tpaGroupAddFn, tpaGroupRenameFn, tpaGroupStatusFn, tpaClientGroupFn, tpaClientStatusFn, tpaFileFn, tpaDashBox, tpaProvClick, tpaCasesFilter, tpaEditDisputeFn, tpaAdminStatusFn, tpaBulkFile, tpaBulkSubmit, tpaBatchesBox, tpaBatchDetail, mailLog, mailLogFilter, mailLogBody, mailFileToCase, mailRejectHeld, orgSendersBox, orgSenderAdd, orgSenderRemove, caseSenderAdd, caseSenderRemove, caseReplyCodeRotate, programSendersBox, programSenderAdd, programSenderRemove, mailLogAttachment, companyOutlookConnect, companyOutlookSync, companyOutlookDisconnect, copyText, mailSetup, systemMailSave, saveReviewNote, saveDisputeSummary, saveCostEstimate, setOpenedDateFn, confirmAor, eligChecklist, wfAct, wfAnytime, fwaAct, saveContractDates, myTimePromptFill, saveCaseInfo, saveMailRecipients, qaSendFn, flAdhocFn, era835Fn, correctField, correctCheck, paymentsView, payTabFn, payHistoryFilter, railRoutingCheck, railAccountAddFn, railAccountDelFn, railDownload, railAchDebitFn, railWireFn, railIclFn, railMetro2Fn, railReturnsFn, railFileDetailFn, railScreenFn, screenListFn, screenMore, railAttachAuthFn, offerForm, determinationForm, caseOffers, queueView, pmQueueView, partyCases, partyCaseDetail, partyInviteForm, batchableModal, insightsView, featuresAdmin, billingFilter: (f) => billingList(f.status.value), tpaLetterUploadFn, tpaLetterGetFn, tpaLetterRemoveFn, tpaFilingOpen, tpaFilingEdit, tpaFilingCancel, tpaFilingSave, tpaFilingWithdraw, caseChangeDecideFn, draftDiscard, draftNewFn, draftOpenFn, draftsTabOpen, draftsTabNew, draftsTabDiscard, docReqFilterFn, tpaPickToggle, tpaPickGroup, tpaPickClear, tpaPickPay, tpaFilePacketClient, disputeDocAddFn, tpaOnboardingBox, tpaClientSelect, tpaFinanceExport, tpaTeamClientFn, moreDocsAdd, docReqPermissionFn, claimsCsvUpload, claimsCsvTemplate, tpaClientAddOpen, tpaGroupAddOpen, tpaClientFilter, tpaClientToggle, tpaFileFor, tpaFileDocsStart, tpaFileDocsUse, tpaFileDocsReset, tpaImportFn, tpaProfileForm, tpaPaymentForm, tpaPackageStart, tpaPackageBox, tpaSlotUpload, tpaSlotRemove, tpaMergedFn, tpaZipFn, hpView, hpBoot, hpClaimFn, hpAddPartyFn, hpOnboardingBox, hpImportFn, hpProfileForm, hpPaymentForm, hpPackageStart, hpPackageBox, hpSlotUpload, hpMergedFn, hpZipFn, hpFileFn, hpAdminBox, hpAdminStatusFn, railShowGenerated, hpUnlinkFn, onbReviewOpen, onbReviewDecide, filingPackagesFilter, tpaBulkDisputesFn, tpaBdBatchesBox, tpaBdReport, tpaTab, tpaPkgClose, tpaBdPay, tpaFeesPay, tpaBdTemplate, tpaBdSample, respondOpen, respondDocOpen, respondUploadFn, respondSubmitFn, respondOptOutFn, hpTab, tpaBdToggle, tpaBdItem, orgAuditBox, payDisputeFn, payClientFn, hpFeesPay, tpaMethodAdd, tpaMethodRemove, tpaProvToggle, orgAuditPage, docReqNew, docReqClose, docReqPage, orgDocReqBox, docReqUploadFn, docReqSubmitFn, rebrandTenantFlow, finChecksFilter, resolveUnappliedFn, tpaPayFilter, respondFilterFor, myActivityPage, auditMineToggle, orgGo, orgDocsDownload, sentRecordOpen, sentDocGetFn, docReqExtensionFn, previewDoc, previewCaseDoc, previewSentDoc, corrPreviewFn, mailTrackerFilter, qaDraftQualityBox, filePrefillFn, corrFillRecipientsFn: corrFillRecipients, intakeStepGo, productivity, productivityDetail, attentionGo, docReview, docAck, saveRespondent, openFilingPacket, finalOrderCopyRequested, archiveCaseFn, tpaStaffLetterAddFn, tpaStaffLetterGetFn, tpaStaffLetterRemoveFn, invSplit, tpaWithdrawFn, reviewerAddFn, reviewerRemoveFn, appealsView, appealDetail, appealFilter, appealCreateFn, appealTransitionFn, appealAssignFn, appealLinkFn };
 })();

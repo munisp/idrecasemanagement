@@ -685,6 +685,24 @@ func main() {
 		r.Get("/notes", s.listNotes)
 		r.Get("/search", s.globalSearch)
 
+		// Appeal management — ATTORNEY + PM (program manager) only; the
+		// boundary is enforced in every handler (appeals.go), not by hiding
+		// the portal menu entry.
+		r.Get("/appeals", s.listAppeals)
+		r.Post("/appeals", s.createAppeal)
+		r.Get("/appeals/{appealId}", s.getAppeal)
+		r.Post("/appeals/{appealId}/transition", s.transitionAppeal)
+		r.Post("/appeals/{appealId}/assign", s.assignAppeal)
+		r.Post("/appeals/{appealId}/link", s.linkAppeal)
+		// Appeals worker (services/appeals-py): mailbox intake, packet build,
+		// CEZE upload, deadline escalations. Worker-token only.
+		r.Post("/internal/appeals/intake", s.appealIntake)
+		r.Get("/internal/appeals/config", s.appealWorkerConfig)
+		r.Get("/internal/appeals/pending", s.appealPendingWork)
+		r.Post("/internal/appeals/{appealId}/collected", s.appealCollected)
+		r.Post("/internal/appeals/{appealId}/uploaded", s.appealUploaded)
+		r.Post("/internal/appeals/escalations/run", s.appealEscalations)
+
 		// Case management: assignment, escalation, relationships, checklists,
 		// calendar, notifications, saved views, letters.
 		r.Post("/cases/{caseId}/assign", s.assignCase)
