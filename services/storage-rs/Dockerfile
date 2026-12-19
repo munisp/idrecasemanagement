@@ -1,5 +1,5 @@
 # Author: Patrick Munis at newwave
-FROM rust:1.90-bookworm AS build
+FROM rust:1.91-bookworm AS build
 LABEL org.opencontainers.image.authors="Patrick Munis at newwave"
 WORKDIR /src
 COPY Cargo.toml Cargo.lock* ./
