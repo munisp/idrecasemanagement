@@ -677,6 +677,16 @@ func qaQueueShows(p principal, stepRole string) bool {
 	return true
 }
 
+// nurseFinalizesCase: nurse_finalizes is on and this case's review includes a medical review (client feedback
+// 2026-12-19 #4).
+func (s *server) nurseFinalizesCase(r *http.Request, tenant, caseID string) bool {
+	if !s.featureEnabled(r, tenant, "nurse_finalizes") {
+		return false
+	}
+	f, err := s.workflowFacts(r.Context(), tenant, caseID)
+	return err == nil && wfClinical(f)
+}
+
 // qaTemplateRoles: artifact -> {qa_role, qa_pre_role} from the program's templates, plus the decision letter
 // (final_order_rationale: the Attorney checks it, then QA reviews it -- change log #14).
 func (s *server) qaTemplateRoles(r *http.Request, tenant string) map[string][2]string {
@@ -883,7 +893,17 @@ func (s *server) qaDecision(w http.ResponseWriter, r *http.Request) {
 	// A tenant admin (or a platform/federal admin) may decide their own drafts: the office's admin is the last word
 	// on its own queue. It is recorded on the case so the missing second person is visible, not silent.
 	adminSelf := selfApproval && wfIsAdmin(p)
-	if selfApproval && !copilotRequesterExempt && !adminSelf {
+	// Client feedback 2026-12-19 #4 (nurse_finalizes): after a medical review the Nurse Reviewer finalizes the
+	// decision letter they wrote -- that approval is their own sign-off, taken in the Attorney's place as the first
+	// check; QA (a different person) still reviews it before release.
+	nurseFinal := artifact == "final_order_rationale" && status == "PENDING" && s.nurseFinalizesCase(r, tenant, caseID)
+	nurseSignOff := false
+	if nurseFinal && in.Decision == "APPROVE" && hasAnyRole(p, "NURSE_PHYSICIAN", "DOCTOR", "NURSE") {
+		var pre string
+		_ = s.db.QueryRow(r.Context(), `SELECT coalesce(pre_approved_by,'') FROM public.qa_reviews WHERE tenant=$1 AND id=$2`, tenant, qid).Scan(&pre)
+		nurseSignOff = pre == ""
+	}
+	if selfApproval && !copilotRequesterExempt && !adminSelf && !nurseSignOff {
 		http.Error(w, `{"error":"forbidden: cannot approve or reject your own draft -- needs a second reviewer"}`, http.StatusForbidden)
 		return
 	}
@@ -916,6 +936,9 @@ func (s *server) qaDecision(w http.ResponseWriter, r *http.Request) {
 	// then reviewed by QA before release.
 	if qaRole == "" && artifact == "final_order_rationale" {
 		qaRole, qaPreRole = "QA", "ATTORNEY"
+	}
+	if nurseFinal {
+		qaPreRole = "NURSE_PHYSICIAN"
 	}
 	// What every QA audit entry carries: which draft, of what kind, whose, the role the step needed and the role the
 	// decider acted in.
@@ -968,11 +991,21 @@ func (s *server) qaDecision(w http.ResponseWriter, r *http.Request) {
 				// The Attorney approved the decision letter: QA is told, and the workflow hears the Attorney's review
 				// is complete (it waits for this signal to move the case to its determination).
 				cn := s.caseNumberOf(r.Context(), tenant, caseID)
+				who := "the Attorney"
+				if nurseFinal {
+					who = "the Nurse Reviewer"
+				}
 				s.notifyQA(r, tenant, caseID, qaRole, "DECISION_LETTER_APPROVED",
-					fmt.Sprintf("Case %s: the Attorney approved the decision letter — ready for your final review", cn), "#/qa")
+					fmt.Sprintf("Case %s: %s approved the decision letter — ready for your final review", cn, who), "#/qa")
+				// The case workflow waits for this signal whoever finalized the letter.
 				_ = s.sigCase(r.Context(), tenant, caseID, fmt.Sprintf("AHCA-%s-%s", strings.ToUpper(tenant), cn),
-					"ATTORNEY_REVIEW_COMPLETE", map[string]any{"note": "Decision letter approved by " + displayName(p), "qa_id": qid})
-				s.logActivity(r.Context(), tenant, caseID, "ATTORNEY_REVIEW_COMPLETE", "Decision letter approved by the Attorney ("+displayName(p)+")")
+					"ATTORNEY_REVIEW_COMPLETE", map[string]any{"note": "Decision letter approved by " + displayName(p), "qa_id": qid, "finalized_by": who})
+				s.logActivity(r.Context(), tenant, caseID, "ATTORNEY_REVIEW_COMPLETE", "Decision letter approved by "+who+" ("+displayName(p)+")")
+				kind := "attorney"
+				if nurseFinal {
+					kind = "nurse"
+				}
+				s.addReportReviewer(r.Context(), tenant, caseID, kind)
 			} else {
 				s.notifyQA(r, tenant, caseID, qaRole, "QA_REVIEW",
 					fmt.Sprintf("Case %s: the %s draft has passed %s's check and awaits your approval", s.caseNumberOf(r.Context(), tenant, caseID),
@@ -1435,7 +1468,16 @@ func (s *server) deliverApproved(r *http.Request, p principal, tenant, qid, case
 		sendErr = fmt.Errorf("no recipient email address on this draft — enter one and send again")
 	} else {
 		body = s.withReplyCode(r.Context(), tenant, caseID, body) // how to answer, and the dispute's reply code (mail_trust.go)
-		msgID, sendErr = s.sendMailID(tenant, to, cc, subject, body)
+		mailBody := body
+		// Client feedback 2026-12-19 #7 (letters_as_links): a stage letter to parties who all have a portal account
+		// goes as a notice with a sign-in link; the letter itself is in their portal (recordPartyDocs keeps it).
+		// A party without an account still gets the letter in full, or it could not read it at all.
+		if link := s.letterLinkFor(r, tenant, caseID, artifact, rfiTo, to, cc); link != "" {
+			mailBody = letterLinkNotice(subject, s.caseNumberOf(r.Context(), tenant, caseID), link)
+			s.logActivity(r.Context(), tenant, caseID, "LETTER_AS_LINK",
+				fmt.Sprintf("%q sent as a sign-in link to the parties' portal (the letter is kept there)", subject))
+		}
+		msgID, sendErr = s.sendMailID(tenant, to, cc, subject, mailBody)
 	}
 	queued := errors.Is(sendErr, errMailQueued)
 	if err := sendErr; err != nil && !queued {
@@ -1753,4 +1795,40 @@ func (s *server) markEstimatePairs(r *http.Request, tenant string, toSend []map[
 			row["sends_with"] = map[string]any{"label": partner.label, "ready": partner.status == "APPROVED", "first": art == "estimate_cost"}
 		}
 	}
+}
+
+// linkLetterTemplates: the stage letters that may go as a sign-in link (letters_as_links).
+var linkLetterTemplates = map[string]bool{"acceptance": true, "plan_notification": true, "ineligible": true, "dismissal": true,
+	"estimate_cost": true, "withdrawal": true, "plan_opt_out": true, "final_order_rationale_copy": true}
+
+// letterLinkFor: the portal link a stage letter goes as, or "" to send it in full (letters_as_links off, not a stage
+// letter, or a party with no portal account to sign in to).
+func (s *server) letterLinkFor(r *http.Request, tenant, caseID, artifact, rfiTo string, to, cc []string) string {
+	if !linkLetterTemplates[artifact] || !s.featureEnabled(r, tenant, "letters_as_links") {
+		return ""
+	}
+	page := ""
+	for side := range s.letterSides(r, tenant, caseID, artifact, rfiTo, to, cc) {
+		org := s.sideContact(r.Context(), tenant, caseID, side).org
+		switch {
+		case strings.HasPrefix(org, "tpa:"):
+			page = "#/tpa"
+		case strings.HasPrefix(org, "plan:"):
+			page = "#/healthplan"
+		default:
+			return "" // this party has no account: the letter goes in full
+		}
+	}
+	if page == "" {
+		return ""
+	}
+	return strings.TrimRight(s.cfg.PortalBaseURL, "/") + "/app.html" + page
+}
+
+// letterLinkNotice: the email a linked letter goes as -- no letter text, only where to read it.
+func letterLinkNotice(subject, caseNumber, link string) string {
+	return fmt.Sprintf("A letter about dispute %s has been issued: %s.\n\n"+
+		"To protect the information in it, the letter is not attached to this email. Please sign in to the portal to "+
+		"read and download it (open the dispute, then Letters and documents):\n\n%s\n\n"+
+		"If you cannot sign in, reply to this email and we will help.", caseNumber, subject, link)
 }

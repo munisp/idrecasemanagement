@@ -56,13 +56,26 @@ var registeredFeatures = map[string]bool{
 	// parties carry its names and claims by design, so a hold is turned on only once the policy is tuned.
 	"deid":           true,
 	"deid_hold_mail": true, // hold an outbound letter the scan finds direct identifiers in (featureDefaultOff)
+	// 2026-12-08 (user): checking a provider's NPI against the national registry (NPPES) is optional. On by default;
+	// off, an NPI is saved and shown as "not checked" and nothing is refused or held for it.
+	"npi_registry_check": true,
+	// Client feedback 2026-12-19 (off by default, featureDefaultOff): see each file for what they do.
+	"override_approval":      true, // an override to Eligible needs the Attorney's (Legal) and the PM's (Operations) approval (eligibility_override.go)
+	"checklist_required":     true, // the eligibility review and the Dispute Summary refuse to complete while their stage checklist is open
+	"coder_when_needed":      true, // the Admin writes the Dispute Summary; the Coder joins only for a missing AOR or a coding review
+	"estimate_by_coder":      true, // the Coder confirms, prepares and revises the cost estimate (instead of the Admin)
+	"nurse_finalizes":        true, // a medical-necessity decision letter is final once the Nurse approves it (no Attorney step)
+	"summary_after_estimate": true, // the cost-estimate question comes before the Dispute Summary
+	"letters_as_links":       true, // stage letters reach the parties as a sign-in link to the letter, not its text
 }
 
 // tenantAdminRoles may change their own tenant's toggles; the platform and federal admins any tenant's.
 var tenantAdminRoles = []string{"TENANT_ADMIN", "PLATFORM_ADMIN", "FEDERAL_ADMIN"}
 
 // featureDefaultOff are the flags a tenant has to turn on; every other flag is on until turned off.
-var featureDefaultOff = map[string]bool{"onboarding_required": true, "deid_hold_mail": true}
+var featureDefaultOff = map[string]bool{"onboarding_required": true, "deid_hold_mail": true,
+	"override_approval": true, "checklist_required": true, "coder_when_needed": true, "estimate_by_coder": true,
+	"nurse_finalizes": true, "summary_after_estimate": true, "letters_as_links": true}
 
 // featureEnabled reads the tenant's flags fresh (no cache — an admin toggle
 // applies to the very next request). Absent flag or absent row = on, except featureDefaultOff.
@@ -164,6 +177,12 @@ func (s *server) writeTenantFeatures(w http.ResponseWriter, r *http.Request, ten
 		http.Error(w, `{"error":"bad json"}`, http.StatusBadRequest)
 		return
 	}
+	// 2026-12-08: a body without "features" used to store JSON null, and `object || null` made the stored flags an
+	// array that no longer parses -- every toggle of the tenant silently fell back to its default.
+	if len(in.Features) == 0 {
+		http.Error(w, `{"error":"send the flags to change as {\"features\": {\"name\": true}}"}`, http.StatusBadRequest)
+		return
+	}
 	for k := range in.Features {
 		if !registeredFeatures[k] {
 			http.Error(w, fmt.Sprintf(`{"error":"unknown feature %q (registered vocabulary is closed)"}`, k), http.StatusBadRequest)
@@ -178,7 +197,8 @@ func (s *server) writeTenantFeatures(w http.ResponseWriter, r *http.Request, ten
 		INSERT INTO public.tenant_features (tenant, features, updated_by)
 		VALUES ($1, $2::jsonb, $3)
 		ON CONFLICT (tenant) DO UPDATE SET
-		  features = public.tenant_features.features || EXCLUDED.features,
+		  features = CASE WHEN jsonb_typeof(public.tenant_features.features) = 'object'
+		                  THEN public.tenant_features.features || EXCLUDED.features ELSE EXCLUDED.features END,
 		  updated_by = EXCLUDED.updated_by, updated_at = now()`, tenant, string(raw), displayName(p)); err != nil {
 		http.Error(w, `{"error":"update failed"}`, http.StatusInternalServerError)
 		return

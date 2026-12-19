@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"sort"
 	"strings"
@@ -35,15 +36,37 @@ func (s *server) issueInvoice(w http.ResponseWriter, r *http.Request) {
 	tenant := r.Context().Value(ctxTenant{}).(string)
 	caseID := chi.URLParam(r, "caseId")
 	var in struct {
-		Party       string `json:"party"` // HEALTH_PLAN|PROVIDER
+		Party       string `json:"party"` // HEALTH_PLAN|PROVIDER|BOTH (a partial award: split by PctPlan)
 		Kind        string `json:"kind"`  // INITIAL_FEE|FULL_REVIEW|DEFAULT
 		AmountCents int64  `json:"amount_cents"`
 		DueDays     int    `json:"due_days"`
+		// BOTH: the health plan's share of AmountCents, 0-100; the provider pays the rest. Both invoices are
+		// created before either letter is made, so each letter states its party's real share (2026-12-08: issued
+		// one after the other, the plan's letter was made before the provider's invoice existed and said 100%).
+		PctPlan *float64 `json:"pct_plan"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil ||
-		(in.Party != "HEALTH_PLAN" && in.Party != "PROVIDER") || in.AmountCents <= 0 {
-		http.Error(w, `{"error":"party (HEALTH_PLAN|PROVIDER) and positive amount_cents required"}`, http.StatusBadRequest)
+		(in.Party != "HEALTH_PLAN" && in.Party != "PROVIDER" && in.Party != "BOTH") || in.AmountCents <= 0 {
+		http.Error(w, `{"error":"party (HEALTH_PLAN|PROVIDER|BOTH) and positive amount_cents required"}`, http.StatusBadRequest)
 		return
+	}
+	type share struct {
+		party string
+		cents int64
+	}
+	shares := []share{{in.Party, in.AmountCents}}
+	if in.Party == "BOTH" {
+		if in.PctPlan == nil || *in.PctPlan < 0 || *in.PctPlan > 100 {
+			http.Error(w, `{"error":"a split invoice needs pct_plan, the health plan's share from 0 to 100"}`, http.StatusBadRequest)
+			return
+		}
+		plan := int64(math.Round(float64(in.AmountCents) * *in.PctPlan / 100))
+		shares = nil
+		for _, sh := range []share{{"HEALTH_PLAN", plan}, {"PROVIDER", in.AmountCents - plan}} {
+			if sh.cents > 0 {
+				shares = append(shares, sh)
+			}
+		}
 	}
 	if in.Kind == "" {
 		in.Kind = "INITIAL_FEE"
@@ -94,40 +117,73 @@ func (s *server) issueInvoice(w http.ResponseWriter, r *http.Request) {
 			dueFrom = "now()::date"
 		}
 	}
-	var invID string
-	err := s.db.QueryRow(r.Context(), `
-		INSERT INTO public.invoices (tenant, case_id, invoice_no, party, kind, amount_cents, due_date)
-		VALUES ($1,$2,$3,$4,$5,$6, (`+dueFrom+` + make_interval(days => $7))::date)
-		ON CONFLICT (tenant, case_id, party, kind) DO UPDATE SET amount_cents=EXCLUDED.amount_cents, status='OPEN'
-		  WHERE invoices.status NOT IN ('PAID','REFUND_PENDING','REFUNDED')
-		RETURNING id`, tenant, caseID, caseNumber, in.Party, in.Kind, in.AmountCents, in.DueDays).Scan(&invID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		// A settled invoice already exists for this case/party/kind: re-issuing
-		// would silently flip it back to OPEN and lose the paid state (the
-		// payment row still says PAID). Refuse; the invoice must be voided first.
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "this case already has a settled invoice for that party — void it before issuing a new one"})
-		return
-	}
+	p := r.Context().Value(ctxPrincipal{}).(principal)
+	// Every invoice first (one transaction), then the letters: a split's letters each see both invoices.
+	tx, err := s.db.Begin(r.Context())
 	if err != nil {
 		http.Error(w, `{"error":"db"}`, http.StatusInternalServerError)
 		return
 	}
-	p := r.Context().Value(ctxPrincipal{}).(principal)
-	s.logActivity(r.Context(), tenant, caseID, "INVOICE_ISSUED",
-		fmt.Sprintf("Invoice %s issued to %s for $%d.%02d (%s, %d-day terms) by %s",
-			caseNumber, in.Party, in.AmountCents/100, in.AmountCents%100, in.Kind, in.DueDays, displayName(p)))
-	s.finEvent(r, tenant, caseID, invID, "INVOICE_ISSUED", "NONE", in.AmountCents, in.Party, caseNumber, displayName(p))
-	s.logAudit(r.Context(), tenant, caseID, "INVOICE_ISSUED", map[string]any{
-		"by": p.Subject, "invoice_id": invID, "party": in.Party, "kind": in.Kind, "amount_cents": in.AmountCents,
-	})
+	defer func() { _ = tx.Rollback(r.Context()) }()
+	type issued struct {
+		id, party string
+		cents     int64
+	}
+	var made []issued
+	for _, sh := range shares {
+		var invID string
+		err := tx.QueryRow(r.Context(), `
+		INSERT INTO public.invoices (tenant, case_id, invoice_no, party, kind, amount_cents, due_date)
+		VALUES ($1,$2,$3,$4,$5,$6, (`+dueFrom+` + make_interval(days => $7))::date)
+		ON CONFLICT (tenant, case_id, party, kind) DO UPDATE SET amount_cents=EXCLUDED.amount_cents, status='OPEN'
+		  WHERE invoices.status NOT IN ('PAID','REFUND_PENDING','REFUNDED')
+		RETURNING id`, tenant, caseID, caseNumber, sh.party, in.Kind, sh.cents, in.DueDays).Scan(&invID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			// A settled invoice already exists for this case/party/kind: re-issuing
+			// would silently flip it back to OPEN and lose the paid state (the
+			// payment row still says PAID). Refuse; the invoice must be voided first.
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "this case already has a settled invoice for that party — void it before issuing a new one"})
+			return
+		}
+		if err != nil {
+			http.Error(w, `{"error":"db"}`, http.StatusInternalServerError)
+			return
+		}
+		made = append(made, issued{invID, sh.party, sh.cents})
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		http.Error(w, `{"error":"db"}`, http.StatusInternalServerError)
+		return
+	}
+	letterQueued := in.Kind != "INITIAL_FEE"
+	for _, m := range made {
+		s.logActivity(r.Context(), tenant, caseID, "INVOICE_ISSUED",
+			fmt.Sprintf("Invoice %s issued to %s for $%d.%02d (%s, %d-day terms) by %s",
+				caseNumber, m.party, m.cents/100, m.cents%100, in.Kind, in.DueDays, displayName(p)))
+		s.finEvent(r, tenant, caseID, m.id, "INVOICE_ISSUED", "NONE", m.cents, m.party, caseNumber, displayName(p))
+		s.logAudit(r.Context(), tenant, caseID, "INVOICE_ISSUED", map[string]any{
+			"by": p.Subject, "invoice_id": m.id, "party": m.party, "kind": in.Kind, "amount_cents": m.cents,
+		})
+	}
 	// A review invoice is mailed to the party billed: its PDF is made now, and once it passes QA the email that
 	// carries it is drafted for the PM to send (draftInvoiceEmail).
-	letterQueued := false
 	if in.Kind != "INITIAL_FEE" {
-		key := map[string]string{"HEALTH_PLAN": "invoice_health_plan", "PROVIDER": "invoice_provider"}[in.Party]
-		letterQueued = s.enqueueLetter(r, tenant, caseID, caseNumber, key, displayName(p)) == nil
+		for _, m := range made {
+			key := map[string]string{"HEALTH_PLAN": "invoice_health_plan", "PROVIDER": "invoice_provider"}[m.party]
+			if s.enqueueLetter(r, tenant, caseID, caseNumber, key, displayName(p)) != nil {
+				letterQueued = false
+			}
+		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"invoice_id": invID, "invoice_no": caseNumber, "invoice_letter_queued": letterQueued})
+	out := map[string]any{"invoice_id": made[0].id, "invoice_no": caseNumber, "invoice_letter_queued": letterQueued}
+	if len(made) > 1 {
+		list := []map[string]any{}
+		for _, m := range made {
+			list = append(list, map[string]any{"invoice_id": m.id, "party": m.party, "amount_cents": m.cents})
+		}
+		out["invoices"] = list
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *server) listInvoices(w http.ResponseWriter, r *http.Request) {

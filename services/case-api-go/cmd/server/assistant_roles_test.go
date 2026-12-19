@@ -36,6 +36,11 @@ func TestGraphFiguresFollowTheScreens(t *testing.T) {
 		{"PM", []string{"caseload", "services", "parties", "eligibility", "outcomes", "deadlines", "money"}, nil},
 		{"TENANT_ADMIN", []string{"parties", "eligibility", "outcomes", "deadlines", "money"}, nil},
 		{"FEDERAL_ADMIN", []string{"parties", "eligibility", "outcomes", "deadlines", "money"}, nil},
+		// The November features (2026-12-08): each follows the screen that shows it.
+		{"PM", []string{"assignment", "qa", "claims", "corrections", "final_orders", "closures"}, nil},
+		{"TENANT_ADMIN", []string{"assignment", "qa", "claims", "corrections", "final_orders", "closures"}, nil},
+		{"CASE_MANAGER", nil, []string{"assignment", "qa", "claims", "corrections", "final_orders", "closures"}},
+		{"FINANCE", []string{"assignment", "qa", "closures"}, []string{"claims", "corrections", "final_orders"}},
 	}
 	for _, c := range cases {
 		got := graphFactCategories(principal{Roles: []string{c.role}})

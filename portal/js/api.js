@@ -552,6 +552,12 @@ const Api = (() => {
       briefing: () => req("GET", `${t()}/assistant/briefing`),
       eligibilityHistory: (caseId) => req("GET", `${t()}/cases/${caseId}/eligibility`),
       eligibilityNote: (caseId, reviewId, body) => req("POST", `${t()}/cases/${caseId}/eligibility/${reviewId}/notes`, { body }),
+      // Client feedback 2026-12-19: override approvals, the Coder's check of the Dispute Summary, the suggested estimate.
+      eligibilityOverrides: (caseId) => req("GET", `${t()}/cases/${caseId}/eligibility/overrides`),
+      eligibilityOverrideApprove: (caseId, reqId, as) => req("POST", `${t()}/cases/${caseId}/eligibility/overrides/${reqId}/approve`, { as }),
+      eligibilityOverrideDecline: (caseId, reqId, reason) => req("POST", `${t()}/cases/${caseId}/eligibility/overrides/${reqId}/decline`, { reason }),
+      verifyDisputeSummary: (caseId, body) => req("PUT", `${t()}/cases/${caseId}/dispute-summary/verify`, body),
+      costEstimateSuggestion: (caseId) => req("GET", `${t()}/cases/${caseId}/cost-estimate/suggestion`),
       workflow: (caseId) => req("GET", `${t()}/cases/${caseId}/workflow`),
       eligibilityChecklist: (caseId) => download(`${t()}/cases/${caseId}/eligibility/checklist`, "Eligibility Checklist.html"),
       tpaBulkSample: (layout) => download(`${t()}/tpa/disputes/bulk/sample.zip?layout=${layout === "merged" ? "merged" : "separate"}`, `sample-disputes-${layout === "merged" ? "merged" : "separate"}.zip`),

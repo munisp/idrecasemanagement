@@ -145,7 +145,10 @@
   document.title = BRAND + " Portal";
   window.APP_BRAND = BRAND;
   // Most flags are on until turned off; these are off until turned on (features.go featureDefaultOff).
-  const FEATURE_DEFAULT_OFF = { onboarding_required: true, deid_hold_mail: true };
+  const FEATURE_DEFAULT_OFF = { onboarding_required: true, deid_hold_mail: true,
+    // Client feedback 2026-12-19 (features.go)
+    override_approval: true, checklist_required: true, coder_when_needed: true, estimate_by_coder: true,
+    nurse_finalizes: true, summary_after_estimate: true, letters_as_links: true };
   const feature = (n) => (FEATURE_DEFAULT_OFF[n] ? FEATURES[n] === true : FEATURES[n] !== false);
   // The switches change while people are signed in (a tenant admin's Feature toggles): read them again as
   // pages open, at most every 15 seconds, and at once after a change (App.featuresChanged()).

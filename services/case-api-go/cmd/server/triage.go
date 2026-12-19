@@ -92,7 +92,18 @@ func invalidEligibilityInput(in eligibilityInput) string {
 // thresholds, same window math — one implementation, two callers, so the
 // auto path can never drift from what a human reviewer would compute.
 func evalEligibility(cfg *ProgramConfig, in eligibilityInput) (result, reason string, evidence map[string]any) {
-	result, reason = "ELIGIBLE", ""
+	result, reasons, evidence := evalEligibilityAll(cfg, in)
+	if len(reasons) > 0 {
+		reason = reasons[0]
+	}
+	return result, reason, evidence
+}
+
+// evalEligibilityAll checks every rule and returns every reason a dispute fails on, in rule order (client feedback
+// 2026-12-19 #1: more than one reason may apply). The first reason is the one evalEligibility has always returned,
+// so a review's recorded reason and its letter are unchanged; the others are kept as evidence["reasons"].
+func evalEligibilityAll(cfg *ProgramConfig, in eligibilityInput) (result string, reasons []string, evidence map[string]any) {
+	result = "ELIGIBLE"
 	evidence = map[string]any{"flags": in.Flags, "provider_type": in.ProviderType}
 	if in.AORValid != nil {
 		evidence["aor_valid"] = *in.AORValid
@@ -104,14 +115,14 @@ func evalEligibility(cfg *ProgramConfig, in eligibilityInput) (result, reason st
 	// explicit ineligibility flags win
 	for _, f := range in.Flags {
 		if contains(cfg.Eligibility.Reasons, f) {
-			return "INELIGIBLE", f, evidence
+			reasons = append(reasons, f)
 		}
 	}
 	// claim type: the program takes denied, underpaid and overpaid claims.
 	if len(cfg.Eligibility.DisputeTypes) > 0 && in.DisputeType != "" {
 		evidence["dispute_type"] = in.DisputeType
 		if !contains(cfg.Eligibility.DisputeTypes, in.DisputeType) {
-			return "INELIGIBLE", "not_an_eligible_dispute_type", evidence
+			reasons = append(reasons, "not_an_eligible_dispute_type")
 		}
 	}
 	// date of service: only services rendered after the program start count.
@@ -122,7 +133,7 @@ func evalEligibility(cfg *ProgramConfig, in eligibilityInput) (result, reason st
 			evidence["services_after"] = cfg.Eligibility.ServicesAfter
 			evidence["service_date"] = in.ServiceDate
 			if !sd.After(floor) {
-				return "INELIGIBLE", "service_before_program_start", evidence
+				reasons = append(reasons, "service_before_program_start")
 			}
 		}
 	}
@@ -144,7 +155,7 @@ func evalEligibility(cfg *ProgramConfig, in eligibilityInput) (result, reason st
 			evidence["filing_deadline"] = deadline.Format("2006-01-02")
 			evidence["filed_on"] = filed.Format("2006-01-02")
 			if filed.After(deadline) {
-				return "INELIGIBLE", "over_filing_window", evidence
+				reasons = append(reasons, "over_filing_window")
 			}
 		}
 	}
@@ -168,18 +179,24 @@ func evalEligibility(cfg *ProgramConfig, in eligibilityInput) (result, reason st
 		evidence["threshold_min_cents"] = th.MinCents
 		evidence["disputed_amount_cents"] = in.DisputedAmountCents
 		if in.DisputedAmountCents < th.MinCents {
-			return "INELIGIBLE", "below_threshold", evidence
+			reasons = append(reasons, "below_threshold")
 		}
 		break
 	}
 	if len(cfg.Eligibility.Thresholds) > 0 && !knownType {
-		return "INELIGIBLE", "unrecognized_provider_type", evidence
+		reasons = append(reasons, "unrecognized_provider_type")
+	}
+	if len(reasons) > 0 {
+		if len(reasons) > 1 {
+			evidence["reasons"] = reasons
+		}
+		return "INELIGIBLE", reasons, evidence
 	}
 	// AOR hold
 	if in.AORValid != nil && !*in.AORValid {
-		return "HOLD_AOR", "aor_invalid_pending_attorney", evidence
+		return "HOLD_AOR", []string{"aor_invalid_pending_attorney"}, evidence
 	}
-	return result, reason, evidence
+	return result, nil, evidence
 }
 
 // missingEligibilityInputs lists which rule-required inputs are absent.

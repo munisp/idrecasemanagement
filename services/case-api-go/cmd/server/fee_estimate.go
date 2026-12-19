@@ -14,6 +14,8 @@ package main
 // it; every change is kept in fee_estimate_settings_history (scripts/fee_estimate.sql).
 
 import (
+	"github.com/go-chi/chi/v5"
+
 	"context"
 	"encoding/json"
 	"fmt"
@@ -39,6 +41,9 @@ type feeEstimateConfig struct {
 	MinCents      int64             `json:"min_cents,omitempty"`
 	MaxCents      int64             `json:"max_cents,omitempty"`
 	Note          string            `json:"note,omitempty"` // shown with the figure, e.g. "preliminary, non-binding"
+	// Client feedback 2026-12-19 #3: a full review fee by the type of review (coding, medical, both). When the case's
+	// Dispute Summary names its review type and a figure is set for it, that figure is the suggested estimate.
+	ReviewTypeCents map[string]int64 `json:"review_type_cents,omitempty"`
 }
 
 const feeEstimateDefaultNote = "This is a preliminary estimate. If the dispute is eligible, the Cost Estimate letter gives the official figure."
@@ -59,6 +64,12 @@ func (c *feeEstimateConfig) problems() []string {
 	amt("The maximum", c.MaxCents)
 	if c.MaxCents > 0 && c.MinCents > c.MaxCents {
 		out = append(out, "The minimum is more than the maximum")
+	}
+	for k, v := range c.ReviewTypeCents {
+		if !summaryReviewTypes[k] {
+			out = append(out, "Unknown review type "+k+" (coding, medical or both)")
+		}
+		amt("The "+k+" review fee", v)
 	}
 	if len(c.Note) > 600 {
 		out = append(out, "The note is too long (600 characters at most)")
@@ -136,6 +147,29 @@ func (c *feeEstimateConfig) estimate(claims int, disputedCents int64) (int64, bo
 		fee = c.MaxCents
 	}
 	return fee, true
+}
+
+// suggest: the estimate staff start from on a case (client feedback 2026-12-19 #3) -- the figure for its review type
+// when one is set, otherwise the filing calculator's (whether or not the filing forms show it). basis says which.
+func (c *feeEstimateConfig) suggest(claims int, disputedCents int64, reviewType string) (int64, string, bool) {
+	if c == nil {
+		return 0, "", false
+	}
+	if fee := c.ReviewTypeCents[reviewType]; fee > 0 {
+		if fee < c.MinCents {
+			fee = c.MinCents
+		}
+		if c.MaxCents > 0 && fee > c.MaxCents {
+			fee = c.MaxCents
+		}
+		return fee, "the " + reviewType + " review fee", true
+	}
+	on := *c
+	on.Enabled = true
+	if fee, ok := on.estimate(claims, disputedCents); ok {
+		return fee, map[string]string{"flat": "the flat fee", "per_claim": "the fee per claim", "tiered": "the amount band"}[c.Method], true
+	}
+	return 0, "", false
 }
 
 func (c *feeEstimateConfig) note() string {
@@ -257,4 +291,33 @@ func (s *server) feeEstimateOnFiling(ctx context.Context, tenant string, details
 		details["fee_estimate_preview_cents"] = fee
 		details["fee_estimate_preview_note"] = cfg.note()
 	}
+}
+
+// GET /cases/{caseId}/cost-estimate/suggestion: the figure the cost estimate starts from on this case (client
+// feedback 2026-12-19 #3), from the tenant's fee settings, the Dispute Summary's review type, the number of claims
+// and the disputed amount. Staff only; nothing is recorded.
+func (s *server) costEstimateSuggestion(w http.ResponseWriter, r *http.Request) {
+	p := r.Context().Value(ctxPrincipal{}).(principal)
+	if !hasAnyRole(p, "CASE_MANAGER", "CODER", "PM", "FEDERAL_ADMIN", "PLATFORM_ADMIN") {
+		http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
+		return
+	}
+	tenant := r.Context().Value(ctxTenant{}).(string)
+	caseID := chi.URLParam(r, "caseId")
+	var disputed int64
+	var reviewType string
+	if err := s.db.QueryRow(r.Context(), fmt.Sprintf(`SELECT coalesce(disputed_amount_cents,0), coalesce(details->'dispute_summary'->>'review_type','')
+		FROM tenant_%s.cases WHERE id::text=$1`, sanitizeTenant(tenant)), caseID).Scan(&disputed, &reviewType); err != nil {
+		http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
+		return
+	}
+	var claims int
+	_ = s.db.QueryRow(r.Context(), `SELECT count(*) FROM public.case_claims WHERE tenant=$1 AND case_id::text=$2`, tenant, caseID).Scan(&claims)
+	cfg, _, _ := s.feeEstimateSettings(r.Context(), tenant)
+	fee, basis, ok := cfg.suggest(claims, disputed, reviewType)
+	out := map[string]any{"available": ok, "review_type": reviewType, "claims": claims}
+	if ok {
+		out["cents"], out["basis"] = fee, basis
+	}
+	writeJSON(w, http.StatusOK, out)
 }

@@ -321,3 +321,26 @@ func TestComputedReasonsArePublished(t *testing.T) {
 		}
 	}
 }
+
+// Client feedback 2026-12-19 #1: every reason a dispute fails on is kept, the first one unchanged.
+func TestEligibilityAllReasons(t *testing.T) {
+	cfg := flTestConfig()
+	old := time.Now().AddDate(-1, -1, 0).Format("2006-01-02")
+	in := eligibilityInput{ProviderType: "physician_dentist", DisputedAmountCents: 100, FinalDeterminationAt: old,
+		Flags: []string{"interest_only", "pending_court_action"}}
+	res, reasons, ev := evalEligibilityAll(cfg, in)
+	want := []string{"interest_only", "pending_court_action", "over_filing_window", "below_threshold"}
+	if res != "INELIGIBLE" || strings.Join(reasons, ",") != strings.Join(want, ",") {
+		t.Fatalf("got %s %v, want INELIGIBLE %v", res, reasons, want)
+	}
+	if got, _ := ev["reasons"].([]string); len(got) != 4 {
+		t.Fatalf("evidence reasons = %v", ev["reasons"])
+	}
+	if _, reason, _ := evalEligibility(cfg, in); reason != "interest_only" {
+		t.Fatalf("the recorded reason must stay the first one, got %s", reason)
+	}
+	// One reason: no reasons list in the evidence (the review reads as before).
+	if _, _, ev1 := evalEligibility(cfg, eligibilityInput{ProviderType: "physician_dentist", DisputedAmountCents: 100}); ev1["reasons"] != nil {
+		t.Fatalf("a single reason must not add a list: %v", ev1["reasons"])
+	}
+}

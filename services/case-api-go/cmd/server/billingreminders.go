@@ -184,7 +184,16 @@ func (s *server) recordOutcome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	isDefault := noResponse != "" || internal == "Plan - No Response" || defaultDoc
-	if !outcomeAllowed(in.CaseOutcome, isDefault) {
+	// Client feedback 2026-12-19 #8: a reviewer may recommend a Default Award on a reviewed case (the health plan did
+	// not take part in the review); the Admin may then record it.
+	defaultRecommended := false
+	if !isDefault && strings.EqualFold(strings.TrimSpace(in.CaseOutcome), "Default Award") {
+		var rec string
+		_ = s.db.QueryRow(r.Context(), fmt.Sprintf(`SELECT coalesce(details->'review_recommendation'->>'outcome','') FROM tenant_%s.cases WHERE id::text=$1`,
+			sanitizeTenant(tenant)), caseID).Scan(&rec)
+		defaultRecommended = rec == "DEFAULT_AWARD"
+	}
+	if !defaultRecommended && !outcomeAllowed(in.CaseOutcome, isDefault) {
 		path := "a full review"
 		if isDefault {
 			path = "a default (the health plan did not respond)"

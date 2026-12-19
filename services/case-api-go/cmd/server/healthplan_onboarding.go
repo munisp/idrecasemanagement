@@ -429,7 +429,7 @@ func (s *server) hpUpdatePartyProfile(w http.ResponseWriter, r *http.Request) {
 	// The registry decides a new NPI; an unchanged one keeps its decision.
 	var chk npiCheck
 	if in.NPI != "" && (in.NPI != oldNPI || oldStatus == "" || oldStatus == "UNVERIFIED") {
-		chk = s.checkClientNPI(r.Context(), in.NPI, partyName, npiCacheFresh)
+		chk = s.checkClientNPI(r.Context(), tenant, in.NPI, partyName, npiCacheFresh)
 		if chk.Refuse != "" {
 			http.Error(w, fmt.Sprintf(`{"error":%q}`, chk.Refuse), http.StatusUnprocessableEntity)
 			return
@@ -595,7 +595,7 @@ func (s *server) hpImportPartiesCSV(w http.ResponseWriter, r *http.Request) {
 		default:
 			var chk npiCheck
 			if npi != "" {
-				if chk = s.checkClientNPI(r.Context(), npi, name, npiCacheFresh); chk.Refuse != "" {
+				if chk = s.checkClientNPI(r.Context(), tenant, npi, name, npiCacheFresh); chk.Refuse != "" {
 					res.Error = chk.Refuse
 					break
 				}
@@ -1301,7 +1301,7 @@ func (s *server) hpIntake(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"`+jsonSafe(msg)+`"}`, http.StatusBadRequest)
 		return
 	}
-	if msg := s.respondentNPIProblem(r.Context(), rsp.NPI); msg != "" {
+	if msg := s.respondentNPIProblem(r.Context(), tenant, rsp.NPI); msg != "" {
 		http.Error(w, `{"error":"`+jsonSafe(msg)+`"}`, http.StatusBadRequest)
 		return
 	}
