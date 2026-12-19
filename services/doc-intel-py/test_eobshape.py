@@ -356,3 +356,61 @@ def test_labels_first_then_values_are_paired_by_position():
 def test_a_label_on_the_next_line_is_not_a_value():
     assert es._labelled("Claim Number:\n\nrovider:\n", es._TEXT_LABELS["claim_number"]) is None
     assert es._labelled("Claim Number: LOA-2026-007731", es._TEXT_LABELS["claim_number"]) == "LOA-2026-007731"
+
+
+# 2026-12-19, a law firm's 65-page submission with the plan's EOBs attached: the provider was read from an EOB
+# footnote and the claim number from the next word on the page.
+SUBMISSION = """Provider:
+
+Date of Service:
+
+Carrier:
+
+Harbor Anesthesia FL LLC 02/23/2026
+
+"The Patient") Harbor Health and Life Insurance
+
+To Whom It May Concern:
+
+A2 PROVIDER: FEDERAL LAW DOES NOT ALLOW FOR BALANCE
+
+BILLING. FEDERAL DISPUTE RESOLUTION PROCESS
+
+Claim Number:
+
+Harbor Anesthesia FL LLC
+
+Dear Sir/Madam:
+
+Provider Name:
+
+Harbor Anesthesia FL LLC
+
+Claim Number:
+
+02/23/2026
+"""
+
+
+def test_a_footnote_is_not_a_provider_and_a_word_is_not_a_claim_number():
+    got, filled, _ = es.fill_from_text({"claim_number": None, "provider_name": None, "payer_name": None, "service_date": None},
+                                       SUBMISSION + "\n| DOS | Billed |\n|---|---|\n| 02/23/2026 | $5,500.00 |\n", "idr_claim")
+    assert got["payer_name"] is None  # "Carrier:" stands before the provider's row here
+    assert got["service_date"] == "02/23/2026"
+    assert got["provider_name"] == "Harbor Anesthesia FL LLC"
+    assert got["claim_number"] is None
+    assert "claim_number" not in filled
+
+
+def test_impossible_answers_from_the_model_are_dropped_not_believed():
+    got, _, _ = es.fill_from_text({"claim_number": "Harbor", "provider_name": "PROVIDER DISPUTES MUST BE SENT TO THE PLAN",
+                                   "payer_name": "Harbor Health Plan"}, "", "idr_claim")
+    assert got == {"claim_number": None, "provider_name": None, "payer_name": "Harbor Health Plan"}
+
+
+def test_real_names_and_claim_numbers_still_pass():
+    for n in ("Maurice Winter, DO", "Will May, MD", "Not-For-Profit Hospital of Tampa", "Children's Hospital", "3M Health"):
+        assert es.plausible("provider_name", n), n
+    for c in ("BMC-2026-1044", "8826001", "SMH/2026/77"):
+        assert es.plausible("claim_number", c), c
+        assert es.fill_from_text({}, f"Claim Number: {c}", "eob")[0]["claim_number"] == c
