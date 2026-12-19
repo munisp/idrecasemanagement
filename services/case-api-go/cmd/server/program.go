@@ -725,10 +725,33 @@ func (s *server) checkEligibility(w http.ResponseWriter, r *http.Request) {
 	if in.FinalDeterminationAt != "" {
 		in.DeterminationFrom = "entered by the Admin"
 	}
+	// 2026-12-19 (client feedback #1): with override_approval on, an override to Eligible is a request until the
+	// Attorney (Legal) and the PM (Operations) have both signed it (eligibility_override.go); nothing is recorded yet.
+	if override.Override && s.featureEnabled(r, tenant, "override_approval") {
+		s.requestEligibilityOverride(w, r, tenant, id, cfg, in, override.Reason, notes)
+		return
+	}
+	out, status, msg := s.decideEligibility(r, tenant, id, cfg, in, override.Override, override.Reason, displayName(p), p, notes, nil)
+	if msg != "" {
+		http.Error(w, msg, status)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// decideEligibility computes and records one eligibility review (shared by the Admin's review and an override
+// once its approvals are in). approvals, when given, are kept in the evidence. On a refusal it returns the HTTP
+// status and the JSON error body instead of a result.
+func (s *server) decideEligibility(r *http.Request, tenant, id string, cfg *ProgramConfig, in eligibilityInput,
+	wantOverride bool, overrideReason, decidedBy string, p principal, notes string, approvals map[string]any) (map[string]any, int, string) {
 	// Decision + persistence both live in triage.go, shared with the
 	// auto-adjudication endpoint — one implementation, so the auto path
 	// can never drift from what a human reviewer would compute.
-	result, reason, evidence := evalEligibility(cfg, in)
+	result, reasons, evidence := evalEligibilityAll(cfg, in)
+	reason := ""
+	if len(reasons) > 0 {
+		reason = reasons[0]
+	}
 	opts := eligibilityPersistOpts{ruleVersion: eligibilityRuleVersion(cfg)}
 	bl := eligibilityBorderline(cfg, in, evidence)
 	// Documents that disagree with what the case carries make any result
@@ -747,48 +770,56 @@ func (s *server) checkEligibility(w http.ResponseWriter, r *http.Request) {
 	// unchecked window -- refuse rather than record an ELIGIBLE that was
 	// never tested for timeliness.
 	if result != "INELIGIBLE" && cfg.Eligibility.FilingWindowMonths > 0 && in.FinalDeterminationAt == "" {
-		http.Error(w, fmt.Sprintf(`{"error":"final determination date required: the %d-month filing window cannot be checked without it (the last EOB date, the service date or appeal documents are accepted as proof)"}`,
-			cfg.Eligibility.FilingWindowMonths), http.StatusUnprocessableEntity)
-		return
+		return nil, http.StatusUnprocessableEntity, fmt.Sprintf(`{"error":"final determination date required: the %d-month filing window cannot be checked without it (the last EOB date, the service date or appeal documents are accepted as proof)"}`,
+			cfg.Eligibility.FilingWindowMonths)
 	}
 	// No extensions: a dispute filed outside the window cannot be overridden
-	// to ELIGIBLE. If the date was entered wrongly, correct the date.
-	if override.Override && result == "INELIGIBLE" && noOverrideReasons[reason] {
-		http.Error(w, `{"error":"this result cannot be overridden: the filing window is not extendable (AHCA no longer grants extensions). If the final determination date is wrong, correct it and recompute."}`, http.StatusUnprocessableEntity)
-		return
+	// to ELIGIBLE. If the date was entered wrongly, correct the date. (Any of its reasons, now that a review keeps
+	// every reason it fails on.)
+	if wantOverride && result == "INELIGIBLE" && anyNoOverride(reasons) {
+		return nil, http.StatusUnprocessableEntity, `{"error":"this result cannot be overridden: the filing window is not extendable (AHCA no longer grants extensions). If the final determination date is wrong, correct it and recompute."}`
 	}
 	// Override: INELIGIBLE → ELIGIBLE only, with a mandatory written reason.
 	// The computed result is preserved in evidence so the record shows both
 	// what the rules said and what the human decided.
-	if override.Override && result == "INELIGIBLE" {
-		if !validOverrideReason(override.Reason) {
-			http.Error(w, `{"error":"override requires a written reason (min 10 chars) — the legal record must show why the computed result was set aside"}`, http.StatusUnprocessableEntity)
-			return
+	if wantOverride && result == "INELIGIBLE" {
+		if !validOverrideReason(overrideReason) {
+			return nil, http.StatusUnprocessableEntity, `{"error":"override requires a written reason (min 10 chars) — the legal record must show why the computed result was set aside"}`
 		}
 		evidence["computed_result"] = result
 		evidence["computed_reason"] = reason
-		opts.override, opts.overrideReason = true, strings.TrimSpace(override.Reason)
+		if approvals != nil {
+			evidence["override_approvals"] = approvals
+		}
+		opts.override, opts.overrideReason = true, strings.TrimSpace(overrideReason)
 		result, reason = "ELIGIBLE", "override"
 		s.logAudit(r.Context(), tenant, id, "ELIGIBILITY_OVERRIDE", map[string]any{
 			"by": p.Subject, "computed_result": evidence["computed_result"],
 			"computed_reason": evidence["computed_reason"], "override_reason": opts.overrideReason,
+			"approvals": approvals,
 		})
 	}
-	// displayName(p), not p.Subject -- eligibility_reviews.decided_by is
-	// shown directly to staff in the review-history table (unlike
-	// logAudit's "by" above, which is an intentionally stable-identity
-	// audit key).
 	// Claim by claim (partial eligibility, claim_level_eligibility.go): some claims out, the others go on.
 	result, reason = s.claimLevelEligibility(r.Context(), tenant, id, cfg, in, result, reason, evidence)
-	reviewID := s.persistEligibilityOutcome(r, tenant, id, displayName(p), result, reason, evidence, opts)
+	reviewID := s.persistEligibilityOutcome(r, tenant, id, decidedBy, result, reason, evidence, opts)
 	s.markReviewedClaims(r.Context(), tenant, id, result, evidence)
 	if notes != "" && reviewID != "" {
 		_, _ = s.insertEligibilityNote(r.Context(), tenant, id, reviewID, notes, p)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	return map[string]any{
 		"review_id": reviewID, "result": result, "reason": reason, "evidence": evidence,
 		"rule_version": opts.ruleVersion, "borderline": opts.borderline, "override": opts.override,
-	})
+	}, 0, ""
+}
+
+// anyNoOverride: one of the reasons is a result nobody may set aside (the statutory filing window).
+func anyNoOverride(reasons []string) bool {
+	for _, x := range reasons {
+		if noOverrideReasons[x] {
+			return true
+		}
+	}
+	return false
 }
 
 // eligibilityHistory lists past reviews for a case — the UI shows how the

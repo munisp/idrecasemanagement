@@ -117,6 +117,15 @@ func (s *server) notifyCaseTeam(r *http.Request, tenant, caseID, typ, body strin
 func (s *server) notifyOnSignal(r *http.Request, tenant, caseID, signal string, data map[string]any) {
 	cn := s.caseNumberOf(r.Context(), tenant, caseID)
 	switch signal {
+	case "PACKET_COMPLETE", "ESTIMATE_CONFIRMED":
+		// Client feedback 2026-12-19 #3: with estimate_by_coder, the Coder hears when a cost estimate is requested.
+		req, _ := data["estimate_requested"].(bool)
+		if signal == "ESTIMATE_CONFIRMED" {
+			req, _ = data["requested"].(bool)
+		}
+		if req && s.featureEnabled(r, tenant, "estimate_by_coder") {
+			s.notifyRoles(r, tenant, caseID, "ESTIMATE_REQUESTED", fmt.Sprintf("Case %s: the filer asked for a cost estimate — prepare it", cn), "CODER")
+		}
 	case "PLAN_RESPONSE_RECEIVED":
 		s.notifyRoles(r, tenant, caseID, "REVIEW_ASSIGNED", fmt.Sprintf("Case %s is ready for coding review", cn), "CODER")
 	case "CODING_REVIEW_COMPLETE":
@@ -256,6 +265,9 @@ func qaAcceptRoles(role string) []string {
 	}
 	if role == "" {
 		return nil
+	}
+	if role == "NURSE_PHYSICIAN" { // accounts made before NURSE_PHYSICIAN existed hold DOCTOR or NURSE
+		return []string{"NURSE_PHYSICIAN", "DOCTOR", "NURSE"}
 	}
 	return []string{role}
 }

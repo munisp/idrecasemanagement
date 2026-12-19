@@ -107,12 +107,19 @@ func (s *server) setReviewNote(w http.ResponseWriter, r *http.Request) {
 // setDisputeSummary: PUT /cases/{caseId}/dispute-summary — the Coder's tab.
 func (s *server) setDisputeSummary(w http.ResponseWriter, r *http.Request) {
 	p := r.Context().Value(ctxPrincipal{}).(principal)
-	if !hasAnyRole(p, "CODER", "FEDERAL_ADMIN", "PLATFORM_ADMIN") {
-		http.Error(w, `{"error":"forbidden: the Dispute Summary is completed by the Coder"}`, http.StatusForbidden)
-		return
-	}
 	tenant := r.Context().Value(ctxTenant{}).(string)
 	caseID := chi.URLParam(r, "caseId")
+	// Client feedback 2026-12-19 #2: with coder_when_needed the Admin writes it and the Coder joins only when needed.
+	adminWrites := s.featureEnabled(r, tenant, "coder_when_needed")
+	writers := []string{"CODER", "FEDERAL_ADMIN", "PLATFORM_ADMIN"}
+	who := "the Coder"
+	if adminWrites {
+		writers, who = []string{"CASE_MANAGER", "FEDERAL_ADMIN", "PLATFORM_ADMIN"}, "the Admin"
+	}
+	if !hasAnyRole(p, writers...) {
+		http.Error(w, fmt.Sprintf(`{"error":"forbidden: the Dispute Summary is completed by %s"}`, who), http.StatusForbidden)
+		return
+	}
 	if !s.stepGuard(w, r, tenant, caseID, "summary") {
 		return
 	}
@@ -123,6 +130,12 @@ func (s *server) setDisputeSummary(w http.ResponseWriter, r *http.Request) {
 		CodingReviewRequired *bool  `json:"coding_review_required"`
 		// Which filing-packet facts the Coder checked against the packet itself (change log 2026-11-25 #10).
 		PacketVerified map[string]bool `json:"packet_verified"`
+		// Client feedback 2026-12-19 #2/#5: the case details, carried from the filing and checked here, and what
+		// review the dispute needs.
+		CaseInfo   map[string]any `json:"case_info"`   // health_plan, disputed_issue, amount_cents, claims, network
+		ReviewType string         `json:"review_type"` // coding | medical | both
+		AORMissing *bool          `json:"aor_missing"` // the Coder found the AOR missing: the Attorney rules on it
+		AORDoubt   bool           `json:"aor_doubt"`   // the Admin thinks the AOR may be missing: the Coder checks
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		http.Error(w, `{"error":"invalid JSON"}`, http.StatusBadRequest)
@@ -137,6 +150,19 @@ func (s *server) setDisputeSummary(w http.ResponseWriter, r *http.Request) {
 	// something: the plan type and the summary itself.
 	if strings.TrimSpace(in.PlanType) == "" || strings.TrimSpace(in.Summary) == "" {
 		http.Error(w, `{"error":"the Dispute Summary needs the health plan type and the summary text"}`, http.StatusBadRequest)
+		return
+	}
+	if in.ReviewType != "" && !summaryReviewTypes[in.ReviewType] {
+		http.Error(w, `{"error":"review_type must be coding, medical or both"}`, http.StatusBadRequest)
+		return
+	}
+	if adminWrites && in.ReviewType == "" {
+		http.Error(w, `{"error":"say which review the dispute needs: coding, medical or both"}`, http.StatusBadRequest)
+		return
+	}
+	info, bad := cleanCaseInfo(in.CaseInfo)
+	if bad != "" {
+		http.Error(w, fmt.Sprintf(`{"error":%q}`, bad), http.StatusBadRequest)
 		return
 	}
 	sum := map[string]any{
@@ -154,14 +180,188 @@ func (s *server) setDisputeSummary(w http.ResponseWriter, r *http.Request) {
 	if len(in.PacketVerified) > 0 && len(in.PacketVerified) <= 40 {
 		sum["packet_verified"] = in.PacketVerified
 	}
+	if len(info) > 0 {
+		sum["case_info"] = info
+	}
+	if in.ReviewType != "" {
+		sum["review_type"] = in.ReviewType
+		sum["coding_review_required"] = in.ReviewType != "medical"
+	}
+	// The Coder's own finding (default path): a missing AOR goes to the Attorney.
+	if in.AORMissing != nil && !adminWrites {
+		sum["aor_missing"] = *in.AORMissing
+	}
+	if adminWrites {
+		sum["aor_doubt"] = in.AORDoubt
+		sum["needs_coder"] = summaryNeedsCoder(in.ReviewType, in.AORDoubt)
+		// A re-save keeps the Coder's verification and finding.
+		for k, v := range s.storedSummaryKeys(r, tenant, caseID, "coder_verified", "aor_missing") {
+			sum[k] = v
+		}
+	}
 	if err := s.setDetailsPath(r, tenant, caseID, "dispute_summary", "", sum); err != nil {
 		http.Error(w, `{"error":"case not found"}`, http.StatusNotFound)
 		return
 	}
 	msg := "Dispute Summary completed by " + displayName(p)
+	if nc, _ := sum["needs_coder"].(bool); nc {
+		msg += " — the Coder is asked to verify it"
+		s.caseAlert(r, tenant, caseID, "DISPUTE_SUMMARY_CODER",
+			fmt.Sprintf("Case %s: the Dispute Summary needs the Coder (%s)", s.caseNumberOf(r.Context(), tenant, caseID),
+				summaryCoderWhy(in.ReviewType, in.AORDoubt)), "", "CODER")
+	}
+	if am, _ := sum["aor_missing"].(bool); am && !adminWrites {
+		s.caseAlert(r, tenant, caseID, "AOR_REVIEW",
+			fmt.Sprintf("Case %s: the Coder found the AOR missing — please rule on it", s.caseNumberOf(r.Context(), tenant, caseID)), "", "ATTORNEY")
+	}
 	s.logActivity(r.Context(), tenant, caseID, "DISPUTE_SUMMARY", msg)
 	s.logAudit(r.Context(), tenant, caseID, "DISPUTE_SUMMARY_UPDATED", map[string]any{"by": p.Subject, "summary": sum})
 	writeJSON(w, http.StatusOK, map[string]any{"dispute_summary": sum})
+}
+
+// summaryReviewTypes: what review a dispute needs, as the Dispute Summary records it.
+var summaryReviewTypes = map[string]bool{"coding": true, "medical": true, "both": true}
+
+// summaryNeedsCoder (client feedback 2026-12-19 #2): the Coder is involved when the AOR may be missing or a coding
+// review is needed.
+func summaryNeedsCoder(reviewType string, aorDoubt bool) bool {
+	return aorDoubt || reviewType == "coding" || reviewType == "both"
+}
+
+func summaryCoderWhy(reviewType string, aorDoubt bool) string {
+	var why []string
+	if aorDoubt {
+		why = append(why, "the AOR may be missing")
+	}
+	if reviewType == "coding" || reviewType == "both" {
+		why = append(why, "a coding review is needed")
+	}
+	return strings.Join(why, "; ")
+}
+
+// summaryNetworks: the provider's network status with the plan.
+var summaryNetworks = map[string]bool{"in_network": true, "out_of_network": true, "unknown": true}
+
+// cleanCaseInfo keeps the known case-detail fields, each checked (client feedback 2026-12-19 #2: health plan,
+// disputed issue, amount in controversy, number of claims, network status), and which of them were verified.
+func cleanCaseInfo(in map[string]any) (map[string]any, string) {
+	out := map[string]any{}
+	if len(in) == 0 {
+		return out, ""
+	}
+	for _, k := range []string{"health_plan", "disputed_issue"} {
+		if v, ok := in[k].(string); ok && strings.TrimSpace(v) != "" {
+			if len(v) > 2000 {
+				return nil, k + " is too long"
+			}
+			out[k] = strings.TrimSpace(v)
+		}
+	}
+	if v, ok := in["amount_cents"].(float64); ok {
+		if v < 0 || v > float64(maxDisputedAmountCents) {
+			return nil, "amount_cents is out of range"
+		}
+		out["amount_cents"] = int64(v)
+	}
+	if v, ok := in["claims"].(float64); ok {
+		if v < 0 || v > 10000 {
+			return nil, "claims is out of range"
+		}
+		out["claims"] = int(v)
+	}
+	if v, ok := in["network"].(string); ok && v != "" {
+		if !summaryNetworks[v] {
+			return nil, "network must be in_network, out_of_network or unknown"
+		}
+		out["network"] = v
+	}
+	if ver, ok := in["verified"].(map[string]any); ok {
+		kept := map[string]bool{}
+		for _, k := range []string{"health_plan", "disputed_issue", "amount_cents", "claims", "network", "summary"} {
+			if b, _ := ver[k].(bool); b {
+				kept[k] = true
+			}
+		}
+		out["verified"] = kept
+	}
+	return out, ""
+}
+
+// storedSummaryKeys: these keys of the case's current Dispute Summary, as stored.
+func (s *server) storedSummaryKeys(r *http.Request, tenant, caseID string, keys ...string) map[string]any {
+	var raw []byte
+	out := map[string]any{}
+	if s.db.QueryRow(r.Context(), fmt.Sprintf(`SELECT coalesce(details->'dispute_summary','{}'::jsonb) FROM tenant_%s.cases WHERE id::text=$1`,
+		sanitizeTenant(tenant)), caseID).Scan(&raw) != nil {
+		return out
+	}
+	var ds map[string]any
+	if json.Unmarshal(raw, &ds) != nil {
+		return out
+	}
+	for _, k := range keys {
+		if v, ok := ds[k]; ok {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// verifyDisputeSummary: PUT /cases/{caseId}/dispute-summary/verify — the Coder checks the Admin's Dispute Summary
+// (coder_when_needed, client feedback 2026-12-19 #2): which case details are right, the review needed, and whether
+// the AOR is missing (a missing AOR goes to the Attorney).
+func (s *server) verifyDisputeSummary(w http.ResponseWriter, r *http.Request) {
+	p := r.Context().Value(ctxPrincipal{}).(principal)
+	if !hasAnyRole(p, "CODER", "FEDERAL_ADMIN", "PLATFORM_ADMIN") {
+		http.Error(w, `{"error":"forbidden: the Coder verifies the Dispute Summary"}`, http.StatusForbidden)
+		return
+	}
+	tenant := r.Context().Value(ctxTenant{}).(string)
+	caseID := chi.URLParam(r, "caseId")
+	if !s.stepGuard(w, r, tenant, caseID, "summary_verify") {
+		return
+	}
+	var in struct {
+		Verified   map[string]bool `json:"verified"`
+		ReviewType string          `json:"review_type"`
+		AORMissing bool            `json:"aor_missing"`
+		Note       string          `json:"note"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
+		http.Error(w, `{"error":"invalid JSON"}`, http.StatusBadRequest)
+		return
+	}
+	if in.ReviewType != "" && !summaryReviewTypes[in.ReviewType] {
+		http.Error(w, `{"error":"review_type must be coding, medical or both"}`, http.StatusBadRequest)
+		return
+	}
+	if len(in.Note) > 4000 {
+		http.Error(w, `{"error":"the note is limited to 4000 characters"}`, http.StatusBadRequest)
+		return
+	}
+	cur := s.storedSummaryKeys(r, tenant, caseID, "summary")
+	if cur["summary"] == nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "the Admin has not written the Dispute Summary yet"})
+		return
+	}
+	ver := map[string]any{"by": displayName(p), "at": time.Now().UTC().Format(time.RFC3339), "verified": in.Verified,
+		"note": strings.TrimSpace(in.Note)}
+	_ = s.setDetailsPath(r, tenant, caseID, "dispute_summary", "coder_verified", ver)
+	_ = s.setDetailsPath(r, tenant, caseID, "dispute_summary", "aor_missing", in.AORMissing)
+	if in.ReviewType != "" {
+		_ = s.setDetailsPath(r, tenant, caseID, "dispute_summary", "review_type", in.ReviewType)
+		_ = s.setDetailsPath(r, tenant, caseID, "dispute_summary", "coding_review_required", in.ReviewType != "medical")
+	}
+	msg := "Dispute Summary verified by the Coder (" + displayName(p) + ")"
+	if in.AORMissing {
+		msg += " — the AOR is missing: the Attorney rules on it"
+		s.caseAlert(r, tenant, caseID, "AOR_REVIEW",
+			fmt.Sprintf("Case %s: the Coder found the AOR missing — please rule on it", s.caseNumberOf(r.Context(), tenant, caseID)), "", "ATTORNEY")
+	}
+	s.logActivity(r.Context(), tenant, caseID, "DISPUTE_SUMMARY_VERIFIED", msg)
+	s.logAudit(r.Context(), tenant, caseID, "DISPUTE_SUMMARY_VERIFIED", map[string]any{"by": p.Subject, "verification": ver,
+		"aor_missing": in.AORMissing, "review_type": in.ReviewType})
+	writeJSON(w, http.StatusOK, map[string]any{"coder_verified": ver, "aor_missing": in.AORMissing})
 }
 
 // confirmAOR: POST /cases/{caseId}/aor-confirmation {valid, reason} — the
@@ -345,8 +545,10 @@ func (s *server) storedEstimate(r *http.Request, tenant, caseID string) map[stri
 // Estimated Cost Matrix. Kept with the Dispute Summary, where the letters and the filer's fee read it.
 func (s *server) setCostEstimate(w http.ResponseWriter, r *http.Request) {
 	p := r.Context().Value(ctxPrincipal{}).(principal)
-	if !hasAnyRole(p, "CASE_MANAGER", "FEDERAL_ADMIN", "PLATFORM_ADMIN") {
-		http.Error(w, `{"error":"forbidden: the cost estimate is prepared by the Admin"}`, http.StatusForbidden)
+	// The Admin's by default; the Coder's with estimate_by_coder (client feedback 2026-12-19 #3). The step's owner
+	// rule (stepGuard below) says which of the two it is on this tenant.
+	if !hasAnyRole(p, "CASE_MANAGER", "CODER", "FEDERAL_ADMIN", "PLATFORM_ADMIN") {
+		http.Error(w, `{"error":"forbidden: the cost estimate is prepared by the Admin or the Coder"}`, http.StatusForbidden)
 		return
 	}
 	tenant := r.Context().Value(ctxTenant{}).(string)
@@ -382,7 +584,11 @@ func (s *server) setCostEstimate(w http.ResponseWriter, r *http.Request) {
 	if basis != "" {
 		line += " (" + basis + ")"
 	}
-	line += " — " + displayName(p) + " (Admin)"
+	role := "Admin"
+	if hasRole(p, "CODER") && !hasRole(p, "CASE_MANAGER") {
+		role = "Coder"
+	}
+	line += " — " + displayName(p) + " (" + role + ")"
 	// "...records it in Internal Case Review notes": a dated line, leaving what others wrote in place.
 	_, _ = s.db.Exec(r.Context(), fmt.Sprintf(`
 		UPDATE tenant_%s.cases SET details = jsonb_set(details, '{review_notes}',

@@ -35,6 +35,13 @@ var summaryFeeLabel = map[string]string{"INITIAL_FEE": "Initial review fee", "FU
 var summaryOutcome = map[string]string{"OVERTURNED": "the health plan's denial was overturned",
 	"PARTIALLY_OVERTURNED": "the health plan's denial was partially overturned", "UPHELD": "the health plan's denial was upheld"}
 
+// recommendedDefaultAward: the reviewer recommended a Default Award (client feedback 2026-12-19 #8).
+func recommendedDefaultAward(details map[string]any) bool {
+	rec, _ := details["review_recommendation"].(map[string]any)
+	o, _ := rec["outcome"].(string)
+	return o == "DEFAULT_AWARD"
+}
+
 func partyWord(p string) string {
 	switch strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(p), " ", "_")) {
 	case "HEALTH_PLAN", "PLAN":
@@ -324,6 +331,8 @@ func (s *server) caseSummary(w http.ResponseWriter, r *http.Request) {
 			outcomeName = "Plan Opt-Out"
 		case internal == "Closed-Refunded":
 			outcomeName = "Refunded"
+		case repOutcome == "OVERTURNED" && recommendedDefaultAward(d):
+			outcomeName = "Default Award"
 		case repOutcome == "OVERTURNED":
 			outcomeName = "Full Award"
 		case repOutcome == "PARTIALLY_OVERTURNED":

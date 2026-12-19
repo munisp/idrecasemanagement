@@ -155,7 +155,7 @@ func (s *server) recordReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cn := s.caseNumberOf(r.Context(), tenant, caseID)
-	words := map[string]string{"OVERTURNED": "overturned", "PARTIALLY_OVERTURNED": "partially overturned", "UPHELD": "upheld"}[in.Outcome]
+	words := recommendationWords[in.Outcome]
 	s.logActivity(r.Context(), tenant, caseID, "REVIEW_RECORDED", fmt.Sprintf("%s (%s) recorded their review — recommends %s: %s",
 		displayName(p), assignableRoles[role], words, truncate(in.Findings, 300)))
 	s.caseAlert(r, tenant, caseID, "REVIEW_RECORDED", fmt.Sprintf("Case %s: %s recorded their %s review (%s)", cn, displayName(p),

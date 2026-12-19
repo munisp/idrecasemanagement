@@ -862,11 +862,14 @@ func main() {
 		r.Post("/admin/tpas/{tpaId}/status", s.adminSetTPAStatus)                                  // suspend|reactivate
 		r.Post("/cases/{caseId}/eligibility", s.checkEligibility)                                  // threshold matrix + filing window (G2)
 		r.Get("/cases/{caseId}/eligibility", s.eligibilityHistory)                                 // past reviews (G2)
-		r.Post("/cases/{caseId}/eligibility/{reviewId}/notes", s.addEligibilityNote)               // notes on a review (Admin, PM, Attorney)
-		r.Get("/cases/{caseId}/eligibility/checklist", s.eligibilityChecklist)                     // printable Eligibility Checklist
-		r.Get("/cases/{caseId}/workflow", s.caseWorkflow)                                          // the SOP steps: done, next, upcoming
-		r.Post("/cases/{caseId}/outcome", s.recordOutcome)                                         // Admin: outcome, claims reviewed, award, party billed
-		r.Get("/cases/{caseId}/decision-report", s.getDecisionReport)                              // the written decision: sections, amounts, claims tables
+		r.Get("/cases/{caseId}/eligibility/overrides", s.listEligibilityOverrides)                 // override requests (client feedback 2026-12-19)
+		r.Post("/cases/{caseId}/eligibility/overrides/{reqId}/approve", s.approveEligibilityOverride)
+		r.Post("/cases/{caseId}/eligibility/overrides/{reqId}/decline", s.declineEligibilityOverride)
+		r.Post("/cases/{caseId}/eligibility/{reviewId}/notes", s.addEligibilityNote) // notes on a review (Admin, PM, Attorney)
+		r.Get("/cases/{caseId}/eligibility/checklist", s.eligibilityChecklist)       // printable Eligibility Checklist
+		r.Get("/cases/{caseId}/workflow", s.caseWorkflow)                            // the SOP steps: done, next, upcoming
+		r.Post("/cases/{caseId}/outcome", s.recordOutcome)                           // Admin: outcome, claims reviewed, award, party billed
+		r.Get("/cases/{caseId}/decision-report", s.getDecisionReport)                // the written decision: sections, amounts, claims tables
 		r.Put("/cases/{caseId}/decision-report", s.putDecisionReport)
 		r.Post("/cases/{caseId}/revision-request", s.requestRevisions)         // the Attorney (or QA) asks the Coder / Nurse for revisions (role_notify.go)
 		r.Post("/cases/{caseId}/decision-report/file", s.attachDecisionReport) // the finished report, uploaded
@@ -890,10 +893,12 @@ func main() {
 		r.Put("/program/templates/{key}", s.putTemplate)       // add or change a template (PM/admin)
 		r.Delete("/program/templates/{key}", s.deleteTemplate) // remove one, or restore the standard wording
 		r.Get("/cases/{caseId}/correspondence/templates", s.caseTemplates)
-		r.Put("/cases/{caseId}/review-notes", s.setReviewNote)        // per-role notes fields
-		r.Put("/cases/{caseId}/dispute-summary", s.setDisputeSummary) // the Coder's Dispute Summary
-		r.Put("/cases/{caseId}/cost-estimate", s.setCostEstimate)     // the Admin prepares the full review cost estimate (change log #14)
-		r.Post("/cases/{caseId}/aor-confirmation", s.confirmAOR)      // Attorney rules on a flagged AOR
+		r.Put("/cases/{caseId}/review-notes", s.setReviewNote)                      // per-role notes fields
+		r.Put("/cases/{caseId}/dispute-summary", s.setDisputeSummary)               // the Coder's Dispute Summary
+		r.Put("/cases/{caseId}/dispute-summary/verify", s.verifyDisputeSummary)     // the Coder checks the Admin's (client feedback 2026-12-19)
+		r.Get("/cases/{caseId}/cost-estimate/suggestion", s.costEstimateSuggestion) // client feedback 2026-12-19 #3
+		r.Put("/cases/{caseId}/cost-estimate", s.setCostEstimate)                   // the Admin prepares the full review cost estimate (change log #14)
+		r.Post("/cases/{caseId}/aor-confirmation", s.confirmAOR)                    // Attorney rules on a flagged AOR
 		// TPA onboarding (tpa_onboarding.go): profile -> payment -> 6-doc package.
 		r.Put("/tpa/clients/{clientId}/profile", s.tpaUpdateClientProfile)
 		r.Post("/tpa/clients/import", s.tpaImportClientsCSV)                      // bulk roster (CSV)
@@ -1841,7 +1846,7 @@ var signalRoleFloors = map[string][]string{
 	// Capitol Bridge verifies a withdrawal request before the Withdrawal letter goes out.
 	"WITHDRAWAL_CONFIRMED": {"CASE_MANAGER", "PM", "TENANT_ADMIN", "FEDERAL_ADMIN", "PLATFORM_ADMIN"},
 	// Whether the filer asked for a cost estimate: the step after the case is deemed eligible.
-	"ESTIMATE_CONFIRMED": {"CASE_MANAGER", "PM", "TENANT_ADMIN", "FEDERAL_ADMIN", "PLATFORM_ADMIN"},
+	"ESTIMATE_CONFIRMED": {"CASE_MANAGER", "CODER", "PM", "TENANT_ADMIN", "FEDERAL_ADMIN", "PLATFORM_ADMIN"}, // the Coder with estimate_by_coder
 }
 
 // knownCaseSignals: the signals the case workflows define (idre-workflows-py), and so the only events a case takes.

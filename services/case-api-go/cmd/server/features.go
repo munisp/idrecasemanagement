@@ -59,13 +59,23 @@ var registeredFeatures = map[string]bool{
 	// 2026-12-08 (user): checking a provider's NPI against the national registry (NPPES) is optional. On by default;
 	// off, an NPI is saved and shown as "not checked" and nothing is refused or held for it.
 	"npi_registry_check": true,
+	// Client feedback 2026-12-19 (off by default, featureDefaultOff): see each file for what they do.
+	"override_approval":      true, // an override to Eligible needs the Attorney's (Legal) and the PM's (Operations) approval (eligibility_override.go)
+	"checklist_required":     true, // the eligibility review and the Dispute Summary refuse to complete while their stage checklist is open
+	"coder_when_needed":      true, // the Admin writes the Dispute Summary; the Coder joins only for a missing AOR or a coding review
+	"estimate_by_coder":      true, // the Coder confirms, prepares and revises the cost estimate (instead of the Admin)
+	"nurse_finalizes":        true, // a medical-necessity decision letter is final once the Nurse approves it (no Attorney step)
+	"summary_after_estimate": true, // the cost-estimate question comes before the Dispute Summary
+	"letters_as_links":       true, // stage letters reach the parties as a sign-in link to the letter, not its text
 }
 
 // tenantAdminRoles may change their own tenant's toggles; the platform and federal admins any tenant's.
 var tenantAdminRoles = []string{"TENANT_ADMIN", "PLATFORM_ADMIN", "FEDERAL_ADMIN"}
 
 // featureDefaultOff are the flags a tenant has to turn on; every other flag is on until turned off.
-var featureDefaultOff = map[string]bool{"onboarding_required": true, "deid_hold_mail": true}
+var featureDefaultOff = map[string]bool{"onboarding_required": true, "deid_hold_mail": true,
+	"override_approval": true, "checklist_required": true, "coder_when_needed": true, "estimate_by_coder": true,
+	"nurse_finalizes": true, "summary_after_estimate": true, "letters_as_links": true}
 
 // featureEnabled reads the tenant's flags fresh (no cache — an admin toggle
 // applies to the very next request). Absent flag or absent row = on, except featureDefaultOff.

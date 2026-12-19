@@ -64,7 +64,10 @@ func caseLockMessage(lock string) string {
 	case lockAwaitingPayment:
 		return "this case is awaiting payment of the initial fee: only correspondence is allowed until the fee is paid"
 	case lockIneligible:
-		return "this dispute was found ineligible: only correspondence is allowed (a new eligibility review can change the result)"
+		// Client feedback 2026-12-19 #1: say what can still be done, and how the result changes when new information arrives.
+		return "This dispute was found ineligible, so for now only letters, calls and document requests can be added. " +
+			"If new information arrives (a corrected date, amount or AOR), request the documents and run a new eligibility " +
+			"review from the Eligibility review section: the latest review decides, and an Eligible result reopens the case."
 	case lockNotVisible:
 		return "not found"
 	}
