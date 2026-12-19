@@ -1873,14 +1873,16 @@ var signalRoleFloors = map[string][]string{
 	"CLINICAL_REVIEW_COMPLETE": {"NURSE_PHYSICIAN", "DOCTOR", "NURSE", "FEDERAL_ADMIN", "PLATFORM_ADMIN"},
 	"ATTORNEY_REVIEW_COMPLETE": {"ATTORNEY", "FEDERAL_ADMIN", "PLATFORM_ADMIN"},
 	"PACKET_COMPLETE":          {"CASE_MANAGER", "FEDERAL_ADMIN", "PLATFORM_ADMIN"},
-	"FULL_REVIEW_INITIATED":    {"CODER", "FEDERAL_ADMIN", "PLATFORM_ADMIN"}, // SOP step 7, recorded by the Coder (2026-11-26)
-	"AOR_REVISED":              {"CASE_MANAGER", "FEDERAL_ADMIN", "PLATFORM_ADMIN"},
-	"ESTIMATE_PERMISSION":      {"CASE_MANAGER", "FEDERAL_ADMIN", "PLATFORM_ADMIN"},
-	"PLAN_RESPONSE_RECEIVED":   {"CASE_MANAGER", "FEDERAL_ADMIN", "PLATFORM_ADMIN"},
-	"FINAL_ORDER_ISSUED":       {"CASE_MANAGER", "FEDERAL_ADMIN", "PLATFORM_ADMIN"},
-	"PROVIDER_WITHDRAW":        {"CASE_MANAGER", "FEDERAL_ADMIN", "PLATFORM_ADMIN"},
-	"OUTREACH_DONE":            {"CASE_MANAGER", "FEDERAL_ADMIN", "PLATFORM_ADMIN"},
-	"RFI_RESPONSE_RECEIVED":    {"CASE_MANAGER", "FEDERAL_ADMIN", "PLATFORM_ADMIN"},
+	// SOP step 7: the Coder's, or the Nurse Reviewer's on a medical-only dispute (client feedback 2026-12-19 #2); which
+	// of them it is on a case is the step's owner (workflowsteps.go).
+	"FULL_REVIEW_INITIATED":  {"CODER", "NURSE_PHYSICIAN", "DOCTOR", "NURSE", "FEDERAL_ADMIN", "PLATFORM_ADMIN"},
+	"AOR_REVISED":            {"CASE_MANAGER", "FEDERAL_ADMIN", "PLATFORM_ADMIN"},
+	"ESTIMATE_PERMISSION":    {"CASE_MANAGER", "FEDERAL_ADMIN", "PLATFORM_ADMIN"},
+	"PLAN_RESPONSE_RECEIVED": {"CASE_MANAGER", "FEDERAL_ADMIN", "PLATFORM_ADMIN"},
+	"FINAL_ORDER_ISSUED":     {"CASE_MANAGER", "FEDERAL_ADMIN", "PLATFORM_ADMIN"},
+	"PROVIDER_WITHDRAW":      {"CASE_MANAGER", "FEDERAL_ADMIN", "PLATFORM_ADMIN"},
+	"OUTREACH_DONE":          {"CASE_MANAGER", "FEDERAL_ADMIN", "PLATFORM_ADMIN"},
+	"RFI_RESPONSE_RECEIVED":  {"CASE_MANAGER", "FEDERAL_ADMIN", "PLATFORM_ADMIN"},
 	// A refund is a person's decision, never the clock's (the workflow only flags a potential refund).
 	"REFUND_APPROVED": {"CASE_MANAGER", "PM", "TENANT_ADMIN", "FEDERAL_ADMIN", "PLATFORM_ADMIN"},
 	// Capitol Bridge verifies a withdrawal request before the Withdrawal letter goes out.
@@ -2046,6 +2048,15 @@ func (s *server) deliverCaseSignal(w http.ResponseWriter, r *http.Request, tenan
 			fmt.Sprintf("Offer rejected: case status is %s, offer window is not open", status))
 		http.Error(w, `{"error":"offer window is not open — late offers are not accepted"}`, http.StatusConflict)
 		return false
+	}
+	if signal == "CLINICAL_REVIEW_COMPLETE" {
+		if f, err := s.workflowFacts(r.Context(), tenant, id); err == nil && wfNoCodingReview(f, signal) {
+			if _, err := s.signalCaseWorkflow(r.Context(), tenant, id, wfID, "CODING_REVIEW_COMPLETE",
+				map[string]any{"clinical_requested": true, "note": "medical-only dispute: no coding review"}); err != nil && !workflowEnded(err) {
+				http.Error(w, `{"error":"signal failed"}`, http.StatusBadGateway)
+				return false
+			}
+		}
 	}
 	// An open case whose workflow has ended gets it back (or, once its stages are done, the step is recorded without
 	// it): workflow_alive.go. Only a closed case is refused.

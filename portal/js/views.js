@@ -1031,7 +1031,7 @@ const Views = (() => {
   function openEligReview() {
     const el = document.querySelector("#p-elig-details");
     if (!el) return;
-    if (window.CaseLayout) CaseLayout.reveal(el);
+    CaseLayout.reveal(el);
     el.open = true; el.scrollIntoView({ behavior: "smooth", block: "start" });
   }
   async function eligChecklist(id) {
@@ -1208,7 +1208,9 @@ const Views = (() => {
     document.querySelectorAll("[data-wf]").forEach((el) => {
       const roles = (el.dataset.wfRoles || "").split(" ").filter(Boolean);
       if (el.dataset.wfHide !== undefined && roles.length && !can(...roles, "FEDERAL_ADMIN", "PLATFORM_ADMIN")) { el.remove(); return; }
-      const open = el.dataset.wf.split(" ").some(mine);
+      // An ineligible case reopens with a new eligibility review, so that section stays usable whatever step is next.
+      const open = el.dataset.wf.split(" ").some(mine) ||
+        (el.id === "p-elig-details" && !!document.querySelector('.case-lock[data-lock="INELIGIBLE"]'));
       el.classList.toggle("wf-locked", !open);
       const inner = el.tagName === "DETAILS" ? [...el.children].filter((c) => c.tagName !== "SUMMARY") : [el];
       inner.forEach((c) => { c.inert = !open; });
@@ -1724,8 +1726,9 @@ const Views = (() => {
   // correspondence -- the API enforces that (cmd/server/caselock.go); this
   // disables the controls so they are not offered in the first place.
   // Sections load at different moments, so it keeps watching the page.
-  const FROZEN_OK_SECTIONS = ["correspondence", "call log", "inquiries log"];
-  const FROZEN_OK_HANDLERS = /download|showAnalysis|peek|letter\(|mailLog|Filter\(|sort|App\.rerender|location\.hash/;
+  const FROZEN_OK_SECTIONS = ["call log", "inquiries log"];
+  const FROZEN_OK_IDS = ["p-send-details", "p-letters-details"]; // Write to the parties, Generate a letter
+  const FROZEN_OK_HANDLERS = /wfAct\('(letter|qa|send):|download|showAnalysis|peek|letter\(|mailLog|Filter\(|sort|App\.rerender|location\.hash/;
   function freezeCasePage(lock) {
     const view = document.getElementById("view");
     if (!view) return;
@@ -1737,9 +1740,10 @@ const Views = (() => {
       const sec = el.closest("details.prog-sec");
       if (sec) {
         const title = (sec.querySelector("summary")?.textContent || "").trim().toLowerCase();
-        if (FROZEN_OK_SECTIONS.includes(title)) return true;
-        if (lock === "INELIGIBLE" && title === "eligibility review") return true;
+        if (FROZEN_OK_SECTIONS.includes(title) || FROZEN_OK_IDS.includes(sec.id)) return true;
+        if (lock === "INELIGIBLE" && sec.id === "p-elig-details") return true;
       }
+      if (lock === "INELIGIBLE" && /docReq/.test(el.getAttribute("onclick") || "")) return true; // Request documents
       if (el.type === "search" || el.matches("summary, details")) return true;
       return FROZEN_OK_HANDLERS.test(el.getAttribute("onclick") || "") || FROZEN_OK_HANDLERS.test(el.getAttribute("onchange") || "");
     };
@@ -3002,7 +3006,7 @@ const Views = (() => {
         }
       }).catch(() => {}));
       if (c.lock) {
-        html += `<div class="case-lock" role="status"><b>${c.lock === "AWAITING_PAYMENT" ? "Awaiting payment" : "Ineligible"} — this case is frozen.</b>
+        html += `<div class="case-lock" data-lock="${esc(c.lock)}" role="status"><b>${c.lock === "AWAITING_PAYMENT" ? "Awaiting payment" : "Ineligible"} — this case is frozen.</b>
           ${c.lock === "AWAITING_PAYMENT"
             ? "Nothing can be done on it until the initial fee is paid. You can still write to the party (Letters &amp; email, call and inquiry log) to send payment reminders."
             : `The latest eligibility review found this dispute ineligible, so for now only letters, calls and document requests can be added.
