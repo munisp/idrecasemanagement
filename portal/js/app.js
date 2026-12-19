@@ -223,6 +223,7 @@
   if (queues && has("NURSE_PHYSICIAN", "DOCTOR", "NURSE", "PM", "FEDERAL_ADMIN", "PLATFORM_ADMIN")) links.push(["#/queues/CLINICAL", "✚", "Clinical queue"]);
   if (queues && has("ATTORNEY", "PM", "FEDERAL_ADMIN", "PLATFORM_ADMIN")) links.push(["#/queues/LEGAL", "§", "Legal queue"]);
   if (queues && has("PM", "FEDERAL_ADMIN", "PLATFORM_ADMIN")) links.push(["#/queues/pm", "▲", "PM board"]);
+  if (has("ATTORNEY", "PM")) links.push(["#/appeals", "✶", "Appeals"]);
   if (has("CASE_MANAGER", "ATTORNEY", "FEDERAL_ADMIN", "PLATFORM_ADMIN")) links.push(["#/assistant", "❖", "Assistant"]);
   if (has("CASE_MANAGER", "ARBITRATOR", "PM", "QA", "ATTORNEY", "FEDERAL_ADMIN", "PLATFORM_ADMIN")) {
     links.push(["#/qa", "✓", "QA gate"]);
@@ -545,6 +546,8 @@
     [/^#\/configuration$/, ConfigViews.page],
     [/^#\/queues\/pm$/, Views.pmQueueView],
     [/^#\/queues\/(CODING|CLINICAL|LEGAL)(\?.*)?$/, (m) => Views.queueView(m[1])],
+    [/^#\/appeals$/, Views.appealsView],
+    [/^#\/appeals\/([\w-]+)$/, (m) => Views.appealDetail(m[1])],
     [/^#\/insights$/, Views.insightsView],
     [/^#\/party$/, Views.partyCases],
     [/^#\/party\/cases\/([\w-]+)$/, (m) => Views.partyCaseDetail(m[1])],

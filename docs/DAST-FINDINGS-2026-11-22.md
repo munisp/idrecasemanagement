@@ -208,3 +208,35 @@ Gap audit of every task-pack bullet against the suite. Residuals closed:
   artifacts per the pack's own known-artifact note.
 
 Suite totals after this wave: **orig 68 checks, NG 66 checks**.
+
+
+## Sixth wave (2026-11-23): prodsec-skills implementation — merged onto 366-commit-ahead main
+
+Full triage of RedHatProductSecurity/prodsec-skills (~152 skills) recorded in
+`docs/PRODSEC-SKILLS-MATRIX.md`. The upstream line had advanced 366 commits
+while this wave was prepared; the wave was rebased onto it, and features that
+line had already landed (the Redis-backed per-caller rate limiter in
+`ratelimit.go`, plus wave-5 audience enforcement) were kept — this wave
+contributes only true deltas:
+
+- **jwt-token-enforcement**: `KEYCLOAK_MAX_TTL_SECONDS` (default 3600) —
+  tokens whose exp−iat span exceeds the realm maximum are rejected with 401
+  even when signature/issuer/audience all pass.
+- **http-security-headers**: `securityheaders.go` — nosniff, X-Frame-Options
+  DENY, Referrer-Policy, Cache-Control: no-store on every API response,
+  defense-in-depth behind the Caddy edge.
+- **rate-limiting gate coverage**: the DAST gate now runs a Redis service
+  (the limiter fails open without it) and start-stack boots
+  `API_RATE_LIMIT_USER_PER_MIN=100` so throttling is observable.
+- **supply-chain**: every GitHub Action across all workflows pinned to a full
+  commit SHA (including the newer docker pipeline actions); trivy on
+  v0.36.0's SHA.
+- **sbom-provenance**: SPDX-JSON SBOM artifact every security.yml run via
+  SHA-pinned anchore/sbom-action.
+
+Suite additions (8): T2 TTL-cap, T10 ×4 app-header assertions, T12 ×3
+rate-limit behavior (X-RateLimit contract, 429 burst, Retry-After) against
+the Redis-backed limiter with a dedicated subject.
+
+Residuals recorded in the matrix: jti revocation, semgrep/codeql after a
+ruleset triage pass, doc-intel prompt-injection screening, release signing.

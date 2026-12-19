@@ -66,19 +66,26 @@ chk T2 "wrong issuer" 401 "$(code $BASE/v1/tenants/tx/cases -H "Authorization: B
 BADAUD_TOK=$($MINT tx-tester /tenant/tx CASE_MANAGER 900 http://localhost/auth/realms/idre attacker-api)
 chk T2 "wrong audience" 401 "$(code $BASE/v1/tenants/tx/cases -H "Authorization: Bearer $BADAUD_TOK")"
 HS256_TOK=$(python3 - <<EOF
-import json, time
-import jwt
+import base64, hashlib, hmac, json, time
 pub = json.load(open('$JWKS_DIR/key.json'))['public_pem']
 now = int(time.time())
 # the classic confusion attack: alg flipped to HS256, HMAC secret = the
 # RSA public key from the JWKS (public by definition). Must never verify.
+# minted with stdlib hmac: PyJWT refuses asymmetric PEM strings as HMAC
+# secrets, and real attackers don't use PyJWT either.
+def b64(b): return base64.urlsafe_b64encode(b).rstrip(b'=').decode()
+hdr = b64(json.dumps({'alg': 'HS256', 'typ': 'JWT', 'kid': 'dast-key-1'}).encode())
 claims = {'iss': 'http://localhost/auth/realms/idre', 'aud': 'idre-api',
           'sub': 'tx-tester', 'iat': now, 'exp': now + 900,
           'groups': ['/tenant/tx'], 'realm_access': {'roles': ['CASE_MANAGER']}, 'typ': 'Bearer'}
-print(jwt.encode(claims, pub, algorithm='HS256', headers={'kid': 'dast-key-1'}))
+pl = b64(json.dumps(claims).encode())
+sig = b64(hmac.new(pub.encode(), f'{hdr}.{pl}'.encode(), hashlib.sha256).digest())
+print(f'{hdr}.{pl}.{sig}')
 EOF
 )
 chk T2 "alg confusion RS256->HS256 (pubkey as HMAC secret)" 401 "$(code $BASE/v1/tenants/tx/cases -H "Authorization: Bearer $HS256_TOK")"
+LONGTTL_TOK=$($MINT tx-tester /tenant/tx CASE_MANAGER 7200)
+chk T2 "token lifetime beyond realm maximum (7200s > 3600s cap)" 401 "$(code $BASE/v1/tenants/tx/cases -H "Authorization: Bearer $LONGTTL_TOK")"
 NONE_TOK=$(python3 -c "
 import base64, json
 def b64(o): return base64.urlsafe_b64encode(o).rstrip(b'=').decode()
@@ -129,6 +136,11 @@ chk T9 "mojaloop webhook when provider unconfigured" 401 "$(code -X POST $BASE/a
 echo "=== T10 exposed surface ==="
 chk T10 "healthz body has no version detail" 0 "$(curl -s $BASE/healthz | grep -ci 'version\|build\|commit')"
 chk T10 "metrics not on API port (repeat, unauth)" 404 "$(code $BASE/metrics)"
+HDRS=$(curl -s -D - -o /dev/null --max-time 10 $BASE/v1/tenants/tx/cases -H "Authorization: Bearer $TX_TOK")
+chk T10 "app sets X-Content-Type-Options nosniff" 1 "$(printf '%s' "$HDRS" | grep -ci '^X-Content-Type-Options: nosniff')"
+chk T10 "app sets X-Frame-Options DENY" 1 "$(printf '%s' "$HDRS" | grep -ci '^X-Frame-Options: DENY')"
+chk T10 "app sets Referrer-Policy" 1 "$(printf '%s' "$HDRS" | grep -ci '^Referrer-Policy:')"
+chk T10 "app sets Cache-Control no-store" 1 "$(printf '%s' "$HDRS" | grep -ci '^Cache-Control: no-store')"
 note "listening sockets (for manual review):"; python3 -c "
 seen=set()
 for f in ('/proc/net/tcp','/proc/net/tcp6'):
@@ -213,5 +225,72 @@ chk T11 "edge sets nosniff" 1 "$(sed -n '/(security_headers)/,/^}/p' $REPO_ROOT/
 chk T11 "edge sets CSP" 1 "$(sed -n '/(security_headers)/,/^}/p' $REPO_ROOT/deploy/caddy/Caddyfile | grep -c Content-Security-Policy)"
 
 echo
+echo "=== T12 rate limiting (Redis-backed per-user budget) ==="
+# Stack boots API_RATE_LIMIT_USER_PER_MIN=100. A dedicated identity's burst
+# of 250 requests must be throttled with 429 + Retry-After; the X-RateLimit
+# contract rides on normal responses too. Dedicated subject, so no other
+# identity's budget is touched.
+RL_TOK=$($MINT ratelimit-tester /tenant/tx CASE_MANAGER)
+chk T12 "X-RateLimit-Limit present on normal response" 1 "$(curl -s -D - -o /dev/null --max-time 10 $BASE/v1/tenants/tx/cases -H "Authorization: Bearer $RL_TOK" | grep -ci '^X-RateLimit-Limit:')"
+RL_429=0; RL_200=0; RL_RA=0
+for i in $(seq 1 250); do
+  resp=$(curl -s -D /tmp/dast-work/rl-hdrs -o /dev/null -w "%{http_code}" --max-time 10 $BASE/v1/tenants/tx/cases -H "Authorization: Bearer $RL_TOK")
+  case "$resp" in
+    429) RL_429=$((RL_429+1)); grep -qi '^Retry-After:' /tmp/dast-work/rl-hdrs && RL_RA=1;;
+    200) RL_200=$((RL_200+1));;
+  esac
+done
+chk T12 "burst beyond per-user budget throttled (429s observed)" 1 "$([ $RL_429 -gt 0 ] && echo 1 || echo 0)"
+chk T12 "requests under budget served (200s observed)" 1 "$([ $RL_200 -gt 0 ] && echo 1 || echo 0)"
+chk T12 "429 carries Retry-After" 1 "$RL_RA"
+
+echo "=== T14 appeal management (ATTORNEY + PM only) ==="
+# The requirement is absolute: only the attorney and the program manager
+# touch appeals — not CASE_MANAGER, not the admins, not the auditor. Worker
+# endpoints take the service token and nothing else.
+ATTY_TOK=$($MINT attorney-tester /tenant/tx ATTORNEY)
+PM_TOK=$($MINT pm-tester /tenant/tx PM)
+NY_ATTY_TOK=$($MINT ny-attorney /tenant/ny ATTORNEY)
+chk T14 "unauthenticated appeals list" 401 "$(code $BASE/v1/tenants/tx/appeals)"
+chk T14 "CASE_MANAGER denied appeals list" 403 "$(code $BASE/v1/tenants/tx/appeals -H "Authorization: Bearer $TX_TOK")"
+chk T14 "PLATFORM_ADMIN denied (not an appeals role)" 403 "$(code $BASE/v1/tenants/tx/appeals -H "Authorization: Bearer $ADM_TOK")"
+chk T14 "STATE_AUDITOR denied appeals list" 403 "$(code $BASE/v1/tenants/tx/appeals -H "Authorization: Bearer $AUD_TOK")"
+chk T14 "ATTORNEY lists appeals" 200 "$(code $BASE/v1/tenants/tx/appeals -H "Authorization: Bearer $ATTY_TOK")"
+chk T14 "PM lists appeals" 200 "$(code $BASE/v1/tenants/tx/appeals -H "Authorization: Bearer $PM_TOK")"
+chk T14 "CASE_MANAGER cannot record an appeal" 403 "$(code -X POST $BASE/v1/tenants/tx/appeals -H "Authorization: Bearer $TX_TOK" -H 'Content-Type: application/json' --data-binary '{"from":"dast@example.org","subject":"x"}')"
+chk T14 "ny ATTORNEY denied tx appeals (cross-tenant)" 403 "$(code $BASE/v1/tenants/tx/appeals -H "Authorization: Bearer $NY_ATTY_TOK")"
+
+# Record two appeals; verify the newest notice lands on top.
+APL_A=$(curl -s -X POST $BASE/v1/tenants/tx/appeals -H "Authorization: Bearer $ATTY_TOK" -H 'Content-Type: application/json' --data-binary '{"from":"filer-a@example.org","subject":"DAST appeal A","message_id":"dast-msg-a"}')
+APL_A_ID=$(printf '%s' "$APL_A" | python3 -c "import json,sys;print(json.load(sys.stdin)['id'])" 2>/dev/null)
+chk T14 "ATTORNEY records appeal A" 1 "$([ -n "$APL_A_ID" ] && echo 1 || echo 0)"
+sleep 1
+APL_B=$(curl -s -X POST $BASE/v1/tenants/tx/appeals -H "Authorization: Bearer $ATTY_TOK" -H 'Content-Type: application/json' --data-binary '{"from":"filer-b@example.org","subject":"DAST appeal B","message_id":"dast-msg-b"}')
+APL_B_NUM=$(printf '%s' "$APL_B" | python3 -c "import json,sys;print(json.load(sys.stdin)['appeal_number'])" 2>/dev/null)
+FIRST_NUM=$(curl -s $BASE/v1/tenants/tx/appeals -H "Authorization: Bearer $ATTY_TOK" | python3 -c "import json,sys;print(json.load(sys.stdin)['appeals'][0]['appeal_number'])" 2>/dev/null)
+chk T14 "most recent appeal notice sorts first" 1 "$([ "$FIRST_NUM" = "$APL_B_NUM" ] && echo 1 || echo 0)"
+DUP=$(curl -s -X POST $BASE/v1/tenants/tx/appeals -H "Authorization: Bearer $ATTY_TOK" -H 'Content-Type: application/json' --data-binary '{"from":"filer-a@example.org","subject":"DAST appeal A redelivered","message_id":"dast-msg-a"}')
+chk T14 "message_id redelivery dedups (created=false)" 0 "$(printf '%s' "$DUP" | python3 -c "import json,sys;print(1 if json.load(sys.stdin).get('created') else 0)" 2>/dev/null)"
+
+# Flow: a fresh appeal sits at ATTORNEY_NOTIFIED; IN_REVIEW must refuse,
+# DOCS_COLLECTED must pass, and a replayed transition must refuse.
+chk T14 "illegal transition ATTORNEY_NOTIFIED->IN_REVIEW" 409 "$(code -X POST $BASE/v1/tenants/tx/appeals/$APL_A_ID/transition -H "Authorization: Bearer $ATTY_TOK" -H 'Content-Type: application/json' --data-binary '{"to":"IN_REVIEW"}')"
+chk T14 "legal transition ->DOCS_COLLECTED" 200 "$(code -X POST $BASE/v1/tenants/tx/appeals/$APL_A_ID/transition -H "Authorization: Bearer $ATTY_TOK" -H 'Content-Type: application/json' --data-binary '{"to":"DOCS_COLLECTED"}')"
+chk T14 "replay transition ->DOCS_COLLECTED refused" 409 "$(code -X POST $BASE/v1/tenants/tx/appeals/$APL_A_ID/transition -H "Authorization: Bearer $ATTY_TOK" -H 'Content-Type: application/json' --data-binary '{"to":"DOCS_COLLECTED"}')"
+chk T14 "PM transitions too" 200 "$(code -X POST $BASE/v1/tenants/tx/appeals/$APL_A_ID/transition -H "Authorization: Bearer $PM_TOK" -H 'Content-Type: application/json' --data-binary '{"to":"UPLOADED_FOR_REVIEW"}')"
+chk T14 "CASE_MANAGER cannot transition" 403 "$(code -X POST $BASE/v1/tenants/tx/appeals/$APL_A_ID/transition -H "Authorization: Bearer $TX_TOK" -H 'Content-Type: application/json' --data-binary '{"to":"IN_REVIEW"}')"
+
+# Worker surface: service token only.
+chk T14 "worker intake rejects user JWT" 403 "$(code -X POST $BASE/v1/tenants/tx/internal/appeals/intake -H "Authorization: Bearer $ATTY_TOK" -H 'Content-Type: application/json' --data-binary '{}')"
+chk T14 "worker intake rejects anonymous" 401 "$(code -X POST $BASE/v1/tenants/tx/internal/appeals/intake -H 'Content-Type: application/json' --data-binary '{}')"
+WI=$(curl -s -X POST $BASE/v1/tenants/tx/internal/appeals/intake -H "Authorization: Bearer $WORKER_TOKEN" -H 'Content-Type: application/json' --data-binary '{"from":"mailbox@example.org","subject":"DAST mailbox appeal","message_id":"dast-worker-1","attachments":[]}')
+chk T14 "worker mailbox intake records appeal" 1 "$(printf '%s' "$WI" | python3 -c "import json,sys;d=json.load(sys.stdin);print(1 if d.get('created') else 0)" 2>/dev/null)"
+WI2=$(curl -s -X POST $BASE/v1/tenants/tx/internal/appeals/intake -H "Authorization: Bearer $WORKER_TOKEN" -H 'Content-Type: application/json' --data-binary '{"from":"mailbox@example.org","subject":"DAST mailbox appeal","message_id":"dast-worker-1","attachments":[]}')
+chk T14 "worker mailbox redelivery dedups" 0 "$(printf '%s' "$WI2" | python3 -c "import json,sys;d=json.load(sys.stdin);print(1 if d.get('created') else 0)" 2>/dev/null)"
+chk T14 "worker config endpoint (deadlines + CEZE)" 200 "$(code $BASE/v1/tenants/tx/internal/appeals/config -H "Authorization: Bearer $WORKER_TOKEN")"
+chk T14 "worker pending-work poll" 200 "$(code $BASE/v1/tenants/tx/internal/appeals/pending -H "Authorization: Bearer $WORKER_TOKEN")"
+chk T14 "escalation sweep (worker token)" 200 "$(code -X POST $BASE/v1/tenants/tx/internal/appeals/escalations/run -H "Authorization: Bearer $WORKER_TOKEN")"
+chk T14 "escalation sweep rejects user JWT" 403 "$(code -X POST $BASE/v1/tenants/tx/internal/appeals/escalations/run -H "Authorization: Bearer $PM_TOK")"
+
 if [ "$FAIL" -gt 0 ]; then echo "FAILURES PRESENT ($FAIL of $((PASS+FAIL)))"; exit 1; fi
 echo "ALL CHECKS PASSED ($PASS)"
