@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"regexp"
@@ -266,13 +267,14 @@ func (s *server) downloadDocument(w http.ResponseWriter, r *http.Request) {
 	docID := chi.URLParam(r, "docId")
 	var key, ct, fname string
 	var sealed bool
+	var parts []byte // set when the file came in sealed pieces (secure upload link)
 	// The document must belong to the case in the address: access is checked on that case, so a document of
 	// another case is "not found" here (it used to be served to anyone who could see any case). An outside
 	// organization never gets the office's internal papers.
 	hide := s.outsideDocFilter(r, tenant)
 	err := s.db.QueryRow(r.Context(), fmt.Sprintf(`
-		SELECT d.object_key, d.content_type, d.sealed, coalesce(d.filename,'') FROM tenant_%s.documents d WHERE d.id=$1 AND d.case_id::text=$2`+hide,
-		sanitizeTenant(tenant)), docID, chi.URLParam(r, "caseId")).Scan(&key, &ct, &sealed, &fname)
+		SELECT d.object_key, d.content_type, d.sealed, coalesce(d.filename,''), d.parts FROM tenant_%s.documents d WHERE d.id=$1 AND d.case_id::text=$2`+hide,
+		sanitizeTenant(tenant)), docID, chi.URLParam(r, "caseId")).Scan(&key, &ct, &sealed, &fname, &parts)
 	if err != nil {
 		http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
 		return
@@ -296,20 +298,8 @@ func (s *server) downloadDocument(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	obj, err := s.docs.api.GetObject(r.Context(), docBucket, key)
-	if err != nil {
-		http.Error(w, `{"error":"object missing"}`, http.StatusNotFound)
-		return
-	}
-	defer obj.Close()
-	ct2, err := io.ReadAll(obj)
-	if err != nil {
-		http.Error(w, `{"error":"fetch failed"}`, http.StatusBadGateway)
-		return
-	}
-	pt, err := s.vaultOpenDoc(r, tenant, key, ct2)
-	if err != nil {
-		http.Error(w, `{"error":"decrypt failed"}`, http.StatusBadGateway)
+	pt, ok := s.openCaseDocument(w, r, tenant, key, parts)
+	if !ok {
 		return
 	}
 	if fname == "" {
@@ -318,6 +308,19 @@ func (s *server) downloadDocument(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", ct)
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, fname))
 	w.Write(pt)
+}
+
+// openCaseDocument decrypts one of a case's documents whole, or answers the request with what went wrong. A file that
+// arrived by a secure upload link is sealed piece by piece, each under its own key (sharestream.go); opening it as one
+// sealed file always failed ("decrypt failed"), which until 2026-12-19 was every file received by link.
+func (s *server) openCaseDocument(w http.ResponseWriter, r *http.Request, tenant, key string, parts []byte) ([]byte, bool) {
+	var pt bytes.Buffer
+	if err := s.writeDocPlaintext(r, tenant, key, parts, &pt); err != nil {
+		slog.Error("document not opened", "tenant", tenant, "object_key", key, "err", err)
+		http.Error(w, `{"error":"the document could not be opened"}`, http.StatusBadGateway)
+		return nil, false
+	}
+	return pt.Bytes(), true
 }
 
 // moveDocument: PATCH /cases/{caseId}/documents/{docId} — re-file a document
