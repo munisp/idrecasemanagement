@@ -510,6 +510,28 @@ def test_vlm_rejection_with_image_is_rechecked_text_only(monkeypatch):
     assert ctx["extracted"]["billed_amount_usd"] == 1850.0
 
 
+def test_long_document_sections_are_read_without_a_page_picture(monkeypatch):
+    # 2026-12-19: each section of a 65-page scan carried a page thumbnail,
+    # which cost most of the minute it took and got the section asked twice.
+    from PIL import Image
+    _stub_openai(monkeypatch)
+    pl._MODEL_CACHE.clear()
+    calls = []
+
+    def fake_call(client, model, content, max_tokens):
+        calls.append(content)
+        return {"in_domain": False, "billed_amount_usd": None}
+
+    monkeypatch.setattr(pl, "_vlm_call", fake_call)
+    ctx = _long_ctx(monkeypatch, n_chunks=4)
+    ctx["pages"] = [Image.new("RGB", (800, 1000), "white")] * 4
+    pl.stage_vlm_extract(ctx, {"endpoint": "http://x/v1", "model": "m", "chunk_chars": 10,
+                               "vision": True}, _SCHEMAS)
+    assert len(calls) == 4                       # once per section, never re-asked
+    assert all(len(c) == 1 for c in calls)       # text only
+    assert not any("thumbnail" in c[0]["text"] for c in calls)
+
+
 def test_index_body_dates_are_iso_or_omitted():
     body = pl._index_safe_extracted(
         {"determination_date": "06/15/2026", "service_date": "sometime", "claim_number": "C-1"},
