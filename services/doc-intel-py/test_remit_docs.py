@@ -230,3 +230,12 @@ class ModelVerdict(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_payer_eob_takes_no_word_as_claim_number_and_no_form_title_as_payer():
+    import remit_docs as rd
+    text = ("HEALTH INSURANCE CLAIMFORM\n\nTRICARE\n\nClaim Number:\n\nHarbor Anesthesia FL LLC\n\nBilled Amount: $10.00\n\n"
+            "Benefit Amount: $1.00\n")
+    _, remit, _ = rd.extract("eob", text)
+    assert "claim_number" not in remit
+    assert "payer" not in remit

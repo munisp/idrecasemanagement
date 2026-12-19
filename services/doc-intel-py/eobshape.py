@@ -584,18 +584,22 @@ def _label_blocks(text: str) -> list[tuple[str, str]]:
     return pairs
 
 
-def _labelled(text: str, label_re: str, value_re: str = r"[^|\n]{1,120}") -> str | None:
-    """"Label: value" or "| Label | value |" -- the first one found."""
+def _labelled(text: str, label_re: str, value_re: str = r"[^|\n]{1,120}", field: str = "") -> str | None:
+    """"Label: value" or "| Label | value |" -- the first one found that can
+    be the field's value."""
     for lab, val in _label_blocks(text):  # labels-first layouts, paired by position
         if re.fullmatch(rf"(?i)\s*(?:{label_re})\s*", lab):
             m = re.fullmatch(rf"\s*({value_re})\s*", val)
-            return m.group(1).strip(" \t|:;,") if m and not _is_label(m.group(1)) else None
+            if m and not _is_label(m.group(1)) and plausible(field, m.group(1)):
+                return m.group(1).strip(" \t|:;,")
+            if not field:
+                return None
     for rows in _table_rows(text):  # a column headed by the label: its first row
         if len(rows) >= 2:
             col = next((i for i, c in enumerate(rows[0]) if re.fullmatch(rf"(?i)\s*(?:{label_re})\s*:?\s*", c)), None)
             if col is not None and col < len(rows[1]):
                 m = re.fullmatch(rf"\s*({value_re})\s*", rows[1][col])
-                if m and not _is_label(m.group(1)):
+                if m and not _is_label(m.group(1)) and plausible(field, m.group(1)):
                     return m.group(1).strip(" \t|:;,") or None
     for m in re.finditer(rf"(?im)(?<![A-Za-z])(?:{label_re})[ \t]*(?:[:=#]|\|)\s*#?\s*({value_re})", text):
         # Two fields printed side by side on one line: the value ends at the gap.
@@ -605,9 +609,40 @@ def _labelled(text: str, label_re: str, value_re: str = r"[^|\n]{1,120}") -> str
         if val.endswith(":"):
             continue
         val = val.strip(":")
-        if val and not _is_label(val):
+        if val and not _is_label(val) and plausible(field, val):
             return val
     return None
+
+
+# A claim number holds a digit and is not a date. "Claim Number:" with nothing
+# after it took the next word on the page (2026-12-19: claim "Harbor", the
+# start of the provider's name).
+_CLAIM_VALUE = (r"(?!\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b)(?=[A-Z0-9\-/.]*\d)[A-Z0-9][A-Z0-9\-/.]{3,39}")
+# Words a sentence has and a name does not. An EOB's footnotes start with who
+# they are for: "PROVIDER: FEDERAL LAW DOES NOT ALLOW FOR BALANCE BILLING"
+# read as the provider. "May", "will" and "do" are left out: they are names
+# and a degree.
+_SENTENCE = re.compile(r"(?i)\b(?:does|not|cannot|can['’]t|says|shall|must|is|are|was|were|has|have|been|"
+                       r"please|you|your)\b(?!-)")
+
+
+def plausible(field: str, v: Any) -> bool:
+    """Whether a value can be what the field names at all."""
+    if not isinstance(v, str) or not v.strip():
+        return True  # empty, or a shape another step reads
+    if field == "claim_number":
+        return bool(re.search(r"\d", v))
+    if field in ("provider_name", "payer_name"):
+        # A date in it: a whole row of a form's values ("Harbor Anesthesia 02/23/2026") was read as one.
+        return (not _SENTENCE.search(v) and not re.search(r"\d{1,2}/\d{1,2}/\d{2,4}", v)
+                and bool(re.search(r"[A-Za-z]{2}", v)))
+    return True
+
+
+def drop_implausible(extracted: dict) -> dict:
+    """The same test for what the model answered: an empty field is filled
+    from the page or by a person; a wrong one is believed."""
+    return {f: (v if plausible(f, v) else None) for f, v in extracted.items()}
 
 
 def _is_label(val: str) -> bool:
@@ -620,7 +655,7 @@ def fill_from_text(extracted: dict, text: str, doc_type: str | None) -> tuple[di
     the page. Returns (extracted, fields read off the page, fields summed
     from the service lines). Only for EOBs and claims; only a field that is
     empty; only a value sitting next to its own label. Never raises."""
-    out = dict(extracted) if isinstance(extracted, dict) else {}
+    out = drop_implausible(extracted) if isinstance(extracted, dict) else {}
     if doc_type not in ("eob", "idr_claim"):
         return out, [], []
     filled: list[str] = []
@@ -650,11 +685,11 @@ def fill_from_text(extracted: dict, text: str, doc_type: str | None) -> tuple[di
             attempt(f, lambda f=f: money(f))
     for f, label in _DATE_LABELS.items():
         if f in out or doc_type == "eob":
-            attempt(f, lambda label=label: _labelled(t, label, _DATE))
-    attempt("claim_number", lambda: _labelled(t, _TEXT_LABELS["claim_number"], r"[A-Z0-9][A-Z0-9\-/.]{3,39}"))
+            attempt(f, lambda label=label, f=f: _labelled(t, label, _DATE, f))
+    attempt("claim_number", lambda: _labelled(t, _TEXT_LABELS["claim_number"], _CLAIM_VALUE, "claim_number"))
     attempt("place_of_service", lambda: _labelled(t, _TEXT_LABELS["place_of_service"], r"\d{2}\b[^|\n]{0,40}"))
     for f in ("provider_name", "payer_name", "line_of_business"):
-        attempt(f, lambda f=f: _labelled(t, _TEXT_LABELS[f]))
+        attempt(f, lambda f=f: _labelled(t, _TEXT_LABELS[f], field=f))
 
     def network():
         v = _labelled(t, _TEXT_LABELS["network_status"])

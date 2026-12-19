@@ -312,7 +312,7 @@ def _epic_835(text: str) -> tuple[dict, list[str]]:
 
 def _payer_eob(text: str) -> tuple[dict, list[str]]:
     flat = _flat(text)
-    claim_no = _after(r"Claim Number", flat, r"\b([A-Z0-9][A-Z0-9-]{5,30})\b", span=0)
+    claim_no = _after(r"Claim Number", flat, r"\b((?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{5,30})\b", span=0)
     claim_date = _after(r"Claim Date", flat, r"\b(\d{1,2}-\d{1,2}-\d{4}|\d{1,2}/\d{1,2}/\d{4})\b", span=0)
     fac = _after(r"Facility Type Code", flat, r"\b(\d{2})\b", span=0)
     billed = _cents(_after(r"Billed Amount:", flat, _AMT, span=0))
@@ -326,7 +326,9 @@ def _payer_eob(text: str) -> tuple[dict, list[str]]:
     head = (text or "").split("Payment Made To")[0]
     payer = next((ln for ln in (re.sub(r"^#+\s*", "", x).strip() for x in head.splitlines())
                   if re.fullmatch(r"[A-Z][A-Z0-9 .,&'-]{4,80}", ln) and re.search(r"HEALTH|PLAN|INSURANCE|CARE|MUTUAL", ln)
-                  and not re.search(r"EXPLANATION|PAYMENT|ADJUSTMENT|REASON", ln)), None)
+                  and not re.search(r"EXPLANATION|PAYMENT|ADJUSTMENT|REASON|CLAIM\s*FORM", ln)
+                  # the claim form's program tick boxes, printed as lines of their own
+                  and not re.fullmatch(r"MEDICARE|MEDICAID|TRICARE|CHAMPVA|GROUP HEALTH PLAN", ln)), None)
     # Service lines: "from to billed allowed" -- Docling repeats a row's text across its merged cells, so a row
     # counts once (its first cell); the rows' sum is checked against the printed billed total.
     rows = []
