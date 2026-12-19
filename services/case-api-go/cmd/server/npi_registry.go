@@ -243,7 +243,10 @@ type npiCheck struct {
 	Refuse   string
 }
 
-func (s *server) checkClientNPI(ctx context.Context, npi, partyName string, maxAge time.Duration) npiCheck {
+func (s *server) checkClientNPI(ctx context.Context, tenant, npi, partyName string, maxAge time.Duration) npiCheck {
+	if !s.featureEnabledCtx(ctx, tenant, "npi_registry_check") {
+		return npiCheck{Status: "UNVERIFIED"} // the program checks NPIs itself: saved, shown as not checked, never refused
+	}
 	if npiTestNumbers[npi] {
 		return npiCheck{Status: "VERIFIED", Registry: "(test NPI)"}
 	}
@@ -314,8 +317,8 @@ func (s *server) recomputeNPIOwner(ctx context.Context, kind, tenant, id string)
 
 // respondentNPIProblem: the provider a plan files against must hold a real
 // NPI. An outage lets it through; a name that differs is accepted.
-func (s *server) respondentNPIProblem(ctx context.Context, npi string) string {
-	if npi == "" || npiTestNumbers[npi] {
+func (s *server) respondentNPIProblem(ctx context.Context, tenant, npi string) string {
+	if npi == "" || npiTestNumbers[npi] || !s.featureEnabledCtx(ctx, tenant, "npi_registry_check") {
 		return ""
 	}
 	if rec, err := s.npiLookup(ctx, npi, npiCacheFresh); err == nil && !rec.Found {
@@ -352,7 +355,10 @@ func (s *server) recheckClientNPIs(ctx context.Context) {
 	}
 	for _, x := range todo {
 		o := npiOwners[x.kind]
-		c := s.checkClientNPI(ctx, x.npi, x.name, 0)
+		if !s.featureEnabledCtx(ctx, x.tenant, "npi_registry_check") {
+			continue // the program switched the registry check off
+		}
+		c := s.checkClientNPI(ctx, x.tenant, x.npi, x.name, 0)
 		if c.Status == "UNVERIFIED" {
 			if x.status == "VERIFIED" { // NPPES down: try again next time, keep the date moving
 				_, _ = s.db.Exec(ctx, `UPDATE public.`+o.table+` SET npi_checked_at=now() WHERE tenant=$1 AND id::text=$2`, x.tenant, x.id)

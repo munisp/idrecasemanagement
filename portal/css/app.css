@@ -1693,3 +1693,35 @@ th.has-tip{text-decoration:underline dotted;text-decoration-color:var(--border-s
 /* a closed dispute on the Disputes list, beside its last stage */
 .badge.s-closed{background:var(--surface-canvas);color:var(--text-secondary);border:1px solid var(--border-subtle)}
 .claim-facts .claim-src{font-size:11px;margin-left:4px}
+
+/* Assistant action cards (2026-12-08): the details it filled in, then Do it / Cancel */
+.asst-act { display: grid; gap: 8px; }
+.asst-act-form { display: grid; gap: 6px; }
+.asst-act-form label { display: grid; gap: 2px; font-size: 13px; }
+.asst-act-form input, .asst-act-form select { font: inherit; padding: 6px 8px; }
+.asst-act-buttons { display: flex; gap: 8px; margin-top: 4px; }
+.asst-act-error { color: var(--danger, #b42318); font-size: 13px; }
+
+/* Billing (2026-12-08): the invoice form as a card, the split panel, the invoice table */
+.inv-form{margin:0 14px 14px;padding:16px;border:1px solid var(--border-default);border-radius:12px;background:var(--surface-raised, var(--surface-base));display:grid;gap:14px}
+.inv-form-head{display:grid;gap:2px}.inv-form-head .muted{font-size:13px}
+.inv-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+@media (max-width:760px){.inv-grid{grid-template-columns:1fr}}
+.inv-field{display:grid;gap:4px;font-size:13px;font-weight:600}
+.inv-field input,.inv-field select,.inv-pct input{padding:8px 10px;border:1px solid var(--border-default);border-radius:8px;background:var(--surface-base);color:inherit;font:inherit;font-weight:400;min-width:0}
+.inv-split{display:grid;gap:8px;padding:12px;border-radius:10px;background:var(--surface-sunken, rgba(0,0,0,.03));border:1px dashed var(--border-default)}
+.inv-split[hidden]{display:none}
+.inv-split-row{display:grid;grid-template-columns:160px 160px minmax(0,1fr);gap:12px;align-items:end}
+@media (max-width:760px){.inv-split-row{grid-template-columns:1fr 1fr}.inv-split-bar{grid-column:1/-1}}
+.inv-pct{display:grid;gap:4px;font-size:13px;font-weight:600}
+.inv-pct-box{display:flex;align-items:center;gap:6px}.inv-pct-box input{width:100%}.inv-pct-box b{font-weight:600}
+.inv-split-bar{display:flex;height:12px;border-radius:6px;overflow:hidden;background:var(--border-default);margin-bottom:10px}
+.inv-bar-plan{background:var(--accent, #1f4f3f);transition:width .2s}.inv-bar-provider{background:var(--accent-2, #c9a227);transition:width .2s}
+.inv-split-out{margin:0;font-size:13px}.inv-split-out.warn{color:var(--danger, #b42318)}
+.inv-actions{display:flex;justify-content:flex-end}
+.inv-table-wrap{overflow-x:auto;margin:0 14px 14px}
+.inv-table{width:100%;border-collapse:collapse;font-size:14px}
+.inv-table th{text-align:left;font-size:12px;font-weight:600;color:var(--text-muted, #667);padding:8px;border-bottom:1px solid var(--border-default)}
+.inv-table td{padding:8px;border-bottom:1px solid var(--border-subtle, var(--border-default))}
+.inv-table .num{text-align:right;white-space:nowrap}
+.inv-table tfoot td{font-weight:600;border-bottom:0}

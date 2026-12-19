@@ -56,6 +56,9 @@ var registeredFeatures = map[string]bool{
 	// parties carry its names and claims by design, so a hold is turned on only once the policy is tuned.
 	"deid":           true,
 	"deid_hold_mail": true, // hold an outbound letter the scan finds direct identifiers in (featureDefaultOff)
+	// 2026-12-08 (user): checking a provider's NPI against the national registry (NPPES) is optional. On by default;
+	// off, an NPI is saved and shown as "not checked" and nothing is refused or held for it.
+	"npi_registry_check": true,
 }
 
 // tenantAdminRoles may change their own tenant's toggles; the platform and federal admins any tenant's.
@@ -164,6 +167,12 @@ func (s *server) writeTenantFeatures(w http.ResponseWriter, r *http.Request, ten
 		http.Error(w, `{"error":"bad json"}`, http.StatusBadRequest)
 		return
 	}
+	// 2026-12-08: a body without "features" used to store JSON null, and `object || null` made the stored flags an
+	// array that no longer parses -- every toggle of the tenant silently fell back to its default.
+	if len(in.Features) == 0 {
+		http.Error(w, `{"error":"send the flags to change as {\"features\": {\"name\": true}}"}`, http.StatusBadRequest)
+		return
+	}
 	for k := range in.Features {
 		if !registeredFeatures[k] {
 			http.Error(w, fmt.Sprintf(`{"error":"unknown feature %q (registered vocabulary is closed)"}`, k), http.StatusBadRequest)
@@ -178,7 +187,8 @@ func (s *server) writeTenantFeatures(w http.ResponseWriter, r *http.Request, ten
 		INSERT INTO public.tenant_features (tenant, features, updated_by)
 		VALUES ($1, $2::jsonb, $3)
 		ON CONFLICT (tenant) DO UPDATE SET
-		  features = public.tenant_features.features || EXCLUDED.features,
+		  features = CASE WHEN jsonb_typeof(public.tenant_features.features) = 'object'
+		                  THEN public.tenant_features.features || EXCLUDED.features ELSE EXCLUDED.features END,
 		  updated_by = EXCLUDED.updated_by, updated_at = now()`, tenant, string(raw), displayName(p)); err != nil {
 		http.Error(w, `{"error":"update failed"}`, http.StatusInternalServerError)
 		return

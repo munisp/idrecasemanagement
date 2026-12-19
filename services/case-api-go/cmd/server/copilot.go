@@ -70,6 +70,24 @@ type copilotFacts struct {
 	LastEligibilityReview string           `json:"last_eligibility_review,omitempty"`
 	Documents             []copilotDocFact `json:"documents,omitempty"`
 	RecentActivity        []string         `json:"recent_activity,omitempty"`
+	// 2026-12-08: the November features, so the assistant can answer about them on a case.
+	AssignedTo         string             `json:"assigned_to,omitempty"` // "not assigned" when nobody is
+	Claims             []copilotClaimFact `json:"claims,omitempty"`
+	PartialEligibility string             `json:"partial_eligibility,omitempty"`
+	FiledDateChanges   []string           `json:"filed_date_changes,omitempty"`
+	DraftsWaitingInQA  []string           `json:"drafts_waiting_in_qa,omitempty"`
+	Refunds            []string           `json:"refunds,omitempty"`
+	ProgramDates       map[string]string  `json:"program_dates,omitempty"`
+	FinalOrderNumber   string             `json:"final_order_number,omitempty"`
+}
+
+// copilotClaimFact is one claim on the dispute (case_claims).
+type copilotClaimFact struct {
+	ClaimNumber      string `json:"claim_number,omitempty"`
+	CPT              string `json:"cpt,omitempty"`
+	Provider         string `json:"provider,omitempty"`
+	DisputedCents    int64  `json:"disputed_cents,omitempty"`
+	IneligibleReason string `json:"ineligible_reason,omitempty"`
 }
 
 // copilotPrompt renders the system+user pair. The grounding contract is
@@ -320,6 +338,8 @@ func (s *server) gatherCopilotFacts(r *http.Request, tenant, caseID string) (cop
 		}
 	}
 
+	s.gatherNovemberFacts(r, tenant, caseID, tbl, d, &f)
+
 	actRows, err := s.db.Query(r.Context(), `
 		SELECT type || ' — ' || left(body, 300)
 		FROM public.case_activities
@@ -409,4 +429,129 @@ func (s *server) copilotBriefLatest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"brief": body, "generated_at": at.UTC().Format(time.RFC3339), "advisory": true,
 	})
+}
+
+
+// gatherNovemberFacts adds what the November 2026 features record on a case: who it is assigned to, its claims and
+// partial eligibility, filed-date corrections, drafts waiting in QA (and whose turn), refunds, the program dates and the
+// final order number. Every line is read from the record; a query that fails just leaves its fact out.
+func (s *server) gatherNovemberFacts(r *http.Request, tenant, caseID, tbl string, details map[string]any, f *copilotFacts) {
+	ctx := r.Context()
+	var assignedTo, assignedRole string
+	var programDates []byte
+	if s.db.QueryRow(ctx, fmt.Sprintf(`SELECT coalesce(assigned_to,''), coalesce(assigned_role,''), coalesce(program_dates,'{}'::jsonb)
+		FROM tenant_%s.cases WHERE id=$1`, tbl), caseID).Scan(&assignedTo, &assignedRole, &programDates) == nil {
+		if assignedTo == "" {
+			f.AssignedTo = "not assigned"
+		} else {
+			name := ""
+			_ = s.db.QueryRow(ctx, `SELECT coalesce(max(display_name),'') FROM public.presence WHERE tenant=$1 AND user_sub=$2`,
+				tenant, assignedTo).Scan(&name)
+			if name == "" {
+				name = "a staff member"
+			}
+			if assignedRole != "" {
+				name += " (" + strings.ToLower(strings.ReplaceAll(assignedRole, "_", " ")) + ")"
+			}
+			f.AssignedTo = name
+		}
+		var dates map[string]any
+		if json.Unmarshal(programDates, &dates) == nil && len(dates) > 0 {
+			f.ProgramDates = map[string]string{}
+			for k, v := range dates {
+				if str, ok := v.(string); ok && str != "" {
+					if len(str) > 10 {
+						str = str[:10]
+					}
+					f.ProgramDates[k] = str
+				}
+			}
+		}
+	}
+	if v, _ := details["final_order_number"].(string); v != "" {
+		f.FinalOrderNumber = v
+	}
+	if rows, err := s.db.Query(ctx, `SELECT coalesce(claim_number,''), coalesce(cpt,''), coalesce(provider_name,''),
+		coalesce(disputed_cents,0), coalesce(ineligible_reason,'') FROM public.case_claims
+		WHERE tenant=$1 AND case_id=$2 ORDER BY id LIMIT 40`, tenant, caseID); err == nil {
+		for rows.Next() {
+			var c copilotClaimFact
+			if rows.Scan(&c.ClaimNumber, &c.CPT, &c.Provider, &c.DisputedCents, &c.IneligibleReason) == nil {
+				f.Claims = append(f.Claims, c)
+			}
+		}
+		rows.Close()
+		ineligible := 0
+		for _, c := range f.Claims {
+			if c.IneligibleReason != "" {
+				ineligible++
+			}
+		}
+		switch {
+		case len(f.Claims) == 0:
+			f.PartialEligibility = "no claims are recorded on this case"
+		case ineligible == 0:
+			f.PartialEligibility = fmt.Sprintf("NOT partially eligible: fully eligible, all %d claims are eligible and none is marked ineligible", len(f.Claims))
+		case ineligible == len(f.Claims):
+			f.PartialEligibility = fmt.Sprintf("NOT partially eligible: all %d claims are marked ineligible", len(f.Claims))
+		default:
+			f.PartialEligibility = fmt.Sprintf("PARTIALLY eligible: %d of %d claims marked ineligible, the rest go ahead",
+				ineligible, len(f.Claims))
+		}
+	}
+	if rows, err := s.db.Query(ctx, `SELECT coalesce(payload->>'from',''), coalesce(payload->>'to',''), coalesce(payload->>'reason',''),
+		created_at FROM public.audit_log WHERE tenant=$1 AND case_id::text=$2 AND action='OPENED_DATE_CHANGED'
+		ORDER BY created_at`, tenant, caseID); err == nil {
+		for rows.Next() {
+			var from, to, reason string
+			var at time.Time
+			if rows.Scan(&from, &to, &reason, &at) == nil {
+				line := fmt.Sprintf("filed date corrected from %s to %s on %s", from, to, at.Format("2006-01-02"))
+				if reason != "" {
+					line += " (reason: " + reason + ")"
+				}
+				f.FiledDateChanges = append(f.FiledDateChanges, line)
+			}
+		}
+		rows.Close()
+	}
+	if rows, err := s.db.Query(ctx, `SELECT artifact, pre_approved_at IS NOT NULL, created_at FROM public.qa_reviews
+		WHERE tenant=$1 AND case_id=$2 AND status='PENDING' ORDER BY created_at LIMIT 10`, tenant, caseID); err == nil {
+		for rows.Next() {
+			var artifact string
+			var checked bool
+			var at time.Time
+			if rows.Scan(&artifact, &checked, &at) == nil {
+				step := "waiting for its first check"
+				if checked {
+					step = "checked, waiting for approval"
+				}
+				f.DraftsWaitingInQA = append(f.DraftsWaitingInQA, fmt.Sprintf("%s: %s (since %s)",
+					strings.ReplaceAll(artifact, "_", " "), step, at.Format("2006-01-02")))
+			}
+		}
+		rows.Close()
+		if len(f.DraftsWaitingInQA) == 0 {
+			f.DraftsWaitingInQA = []string{"none"}
+		}
+	}
+	if len(f.FiledDateChanges) == 0 {
+		f.FiledDateChanges = []string{"none: the case keeps the date it was filed"}
+	}
+	if rows, err := s.db.Query(ctx, `SELECT coalesce(kind,''), coalesce(status,''), coalesce(amount_cents,0), created_at
+		FROM public.refunds WHERE tenant=$1 AND case_id=$2 ORDER BY created_at`, tenant, caseID); err == nil {
+		for rows.Next() {
+			var kind, status string
+			var cents int64
+			var at time.Time
+			if rows.Scan(&kind, &status, &cents, &at) == nil {
+				f.Refunds = append(f.Refunds, fmt.Sprintf("%s refund of $%.2f, %s, %s", strings.ToLower(kind),
+					float64(cents)/100, strings.ToLower(status), at.Format("2006-01-02")))
+			}
+		}
+		rows.Close()
+	}
+	if len(f.Refunds) == 0 {
+		f.Refunds = []string{"none"}
+	}
 }

@@ -40,6 +40,16 @@ CATEGORIES: list[tuple[str, str]] = [
     ("eligibility", r"eligib|ineligib|threshold|authorization|\baor\b|borderline|second look|reason"),
     ("money", r"amount|dollar|\$|value|largest|biggest|million|average|disputed|money|fee|worth|award"),
     ("outcomes", r"outcome|decided|decision|award|prevail|won\b|win\b|result|determin"),
+    # 2026-12-08: the features built in November, so the Assistant can answer about them
+    ("assignment", r"assign|unassigned|nobody|no one|owner|who (is|are) (working|handling)|workload|per (person|reviewer|"
+                   r"staff|case manager)|team member|working on"),
+    ("qa", r"\bqa\b|quality|review queue|awaiting (review|approval)|pending (review|approval)|whose turn|"
+           r"drafts?\b|approv|first check|letters? waiting"),
+    ("claims", r"claims?\b|cpt|partial|partly|line items?|procedure code|ineligible claim"),
+    ("corrections", r"filed date|filing date|opened date|date (was |were )?(changed|corrected)|correct(ed|ion)s?|"
+                    r"changed date"),
+    ("closures", r"refund|withdraw|dismiss|closure|close and refund|outreach"),
+    ("final_orders", r"final orders?|redacted|determination sent|order issued"),
 ]
 
 
@@ -57,6 +67,11 @@ _SERVICE_NAMES = {"ER": "ER (emergency)", "LAB": "LAB (laboratory)", "AIR_AMBULA
 
 def _svc(name):
     return _SERVICE_NAMES.get(name, name)
+
+
+def _n(count, one: str, many: str) -> str:
+    """"1 dispute has" / "3 disputes have"."""
+    return f"{count} {one if count == 1 else many}"
 
 
 def _pairs(rows, unit: str = "") -> str:
@@ -231,13 +246,113 @@ def _compute(tenant: str) -> dict[str, list[str]]:
         rs = rows(f"SELECT status_reason, count(*) FROM {t}.cases WHERE {closed} AND coalesce(status_reason,'') <> '' "
                   f"GROUP BY status_reason ORDER BY count(*) DESC LIMIT 6")  # nosec B608  # schema from _schema() (letters, digits, _); fixed SQL fragments; values bound
         add("outcomes", rs and "Why disputes closed: " + _pairs(rs) + ".")
+        # ---- assignment (2026-12-08) ---------------------------------------
+        names = dict(rows("SELECT user_sub, max(display_name) FROM public.presence WHERE tenant=%s "
+                          "AND coalesce(display_name,'') <> '' GROUP BY user_sub", (tenant,)))
+        r = one(f"SELECT count(*) FILTER (WHERE coalesce(assigned_to,'') = ''), count(*) FROM {t}.cases WHERE NOT {closed}")  # nosec B608  # schema from _schema() (letters, digits, _); fixed SQL fragments; values bound
+        if r and r[1]:
+            add("assignment", f"{_n(r[0], 'open dispute is', 'open disputes are')} not assigned to anyone (unassigned); "
+                              f"{r[1] - r[0]} of {r[1]} open disputes are assigned.")
+        rs = rows(f"SELECT coalesce(internal_status, status), count(*) FROM {t}.cases WHERE NOT {closed} "
+                  f"AND coalesce(assigned_to,'') = '' GROUP BY 1 ORDER BY count(*) DESC LIMIT 8")  # nosec B608  # schema from _schema() (letters, digits, _); fixed SQL fragments; values bound
+        add("assignment", rs and "Unassigned open disputes by stage: " + _pairs(rs) + ".")
+        rs = rows(f"SELECT case_number, (now()::date - opened_at::date) FROM {t}.cases WHERE NOT {closed} "
+                  f"AND coalesce(assigned_to,'') = '' ORDER BY opened_at LIMIT 8")  # nosec B608  # schema from _schema() (letters, digits, _); fixed SQL fragments; values bound
+        add("assignment", rs and "Oldest unassigned (not assigned) open disputes: "
+            + ", ".join(f"{n} ({d} days open)" for n, d in rs) + ".")
+        rs = rows(f"SELECT assigned_to, coalesce(assigned_role,''), count(*) FROM {t}.cases WHERE NOT {closed} "
+                  f"AND coalesce(assigned_to,'') <> '' GROUP BY 1, 2 ORDER BY count(*) DESC LIMIT 10")  # nosec B608  # schema from _schema() (letters, digits, _); fixed SQL fragments; values bound
+        add("assignment", rs and "Who is working on the most open disputes (assigned per person, workload): " + ", ".join(
+            f"{names.get(sub) or 'a staff member'}{' (' + role.replace('_', ' ').lower() + ')' if role else ''}: {n}"
+            for sub, role, n in rs) + ".")
+
+        # ---- QA queue (drafts waiting for a check or an approval) -----------
+        r = one("SELECT count(*), count(*) FILTER (WHERE pre_approved_at IS NULL), count(*) FILTER (WHERE pre_approved_at IS NOT NULL), "
+                "max(now()::date - created_at::date) FROM public.qa_reviews WHERE tenant=%s AND status='PENDING'", (tenant,))
+        if r and r[0]:
+            add("qa", f"{_n(r[0], 'draft is', 'drafts are')} waiting in QA: {r[1]} for their first check and {r[2]} for approval "
+                      f"(the oldest has waited {r[3]} days).")
+        elif r:
+            add("qa", "No drafts are waiting in QA.")
+        rs = rows("SELECT replace(artifact, '_', ' '), count(*) FROM public.qa_reviews WHERE tenant=%s AND status='PENDING' "
+                  "GROUP BY 1 ORDER BY count(*) DESC LIMIT 8", (tenant,))
+        add("qa", rs and "Drafts waiting in QA by type: " + _pairs(rs) + ".")
+        rs = rows(f"SELECT c.case_number, replace(q.artifact, '_', ' '), (now()::date - q.created_at::date) FROM public.qa_reviews q "
+                  f"JOIN {t}.cases c ON c.id::text = q.case_id WHERE q.tenant=%s AND q.status='PENDING' ORDER BY q.created_at LIMIT 6",  # nosec B608  # schema from _schema() (letters, digits, _); fixed SQL fragments; values bound
+                  (tenant,))
+        add("qa", rs and "Oldest drafts waiting in QA: " + ", ".join(f"{n} {a} ({d} days)" for n, a, d in rs) + ".")
+        rs = rows(f"SELECT internal_status, count(*) FROM {t}.cases WHERE internal_status ~* '^QA' GROUP BY 1 ORDER BY count(*) DESC")  # nosec B608  # schema from _schema() (letters, digits, _); fixed SQL fragments; values bound
+        add("qa", rs and "Disputes at a QA stage: " + _pairs(rs) + ".")
+        rs = rows("SELECT status, count(*) FROM public.qa_reviews WHERE tenant=%s AND created_at > now() - interval '30 days' "
+                  "GROUP BY status ORDER BY count(*) DESC", (tenant,))
+        add("qa", rs and "QA drafts in the last 30 days by result: " + _pairs(rs) + ".")
+
+        # ---- claims and partial eligibility ----------------------------------
+        r = one("SELECT count(*), count(DISTINCT case_id), count(*) FILTER (WHERE ineligible_reason IS NOT NULL), "
+                "count(DISTINCT case_id) FILTER (WHERE ineligible_reason IS NOT NULL) FROM public.case_claims WHERE tenant=%s", (tenant,))
+        if r and r[0]:
+            add("claims", f"{_n(r[0], 'claim is', 'claims are')} recorded on {_n(r[1], 'dispute', 'disputes')}; "
+                          f"{_n(r[2], 'claim', 'claims')} on {_n(r[3], 'dispute', 'disputes')} marked ineligible.")
+            p = one("SELECT count(*) FROM (SELECT case_id FROM public.case_claims WHERE tenant=%s GROUP BY case_id "
+                    "HAVING count(*) FILTER (WHERE ineligible_reason IS NOT NULL) > 0 "
+                    "AND count(*) FILTER (WHERE ineligible_reason IS NULL) > 0) x", (tenant,))
+            if p:
+                add("claims", f"{_n(p[0], 'dispute is', 'disputes are')} partially eligible (some claims ineligible, the rest go ahead).")
+        rs = rows("SELECT replace(ineligible_reason, '_', ' '), count(*) FROM public.case_claims WHERE tenant=%s "
+                  "AND ineligible_reason IS NOT NULL GROUP BY 1 ORDER BY count(*) DESC LIMIT 6", (tenant,))
+        add("claims", rs and "Why claims were found ineligible: " + _pairs(rs) + ".")
+        rs = rows("SELECT cpt, count(*) FROM public.case_claims WHERE tenant=%s AND coalesce(cpt,'') <> '' "
+                  "GROUP BY cpt ORDER BY count(*) DESC LIMIT 8", (tenant,))
+        add("claims", rs and "Most common CPT (procedure) codes on claims: " + _pairs(rs) + ".")
+        rs = rows("SELECT provider_name, count(*) FROM public.case_claims WHERE tenant=%s AND coalesce(provider_name,'') <> '' "
+                  "GROUP BY provider_name ORDER BY count(*) DESC LIMIT 6", (tenant,))
+        add("claims", rs and "Providers on the most claims: " + _pairs(rs) + ".")
+
+        # ---- filed-date corrections --------------------------------------------
+        rs = rows(f"SELECT c.case_number, a.payload->>'from', a.payload->>'to', coalesce(a.payload->>'reason', '') "
+                  f"FROM public.audit_log a JOIN {t}.cases c ON c.id::text = a.case_id::text "
+                  f"WHERE a.tenant=%s AND a.action='OPENED_DATE_CHANGED' ORDER BY a.created_at DESC LIMIT 8", (tenant,))  # nosec B608  # schema from _schema() (letters, digits, _); fixed SQL fragments; values bound
+        if rs:
+            add("corrections", f"Filed dates corrected ({len(rs)} most recent): " + "; ".join(
+                f"{n} from {f} to {to}" + (f" ({why})" if why else "") for n, f, to, why in rs) + ".")
+        else:
+            add("corrections", "No filed (opened) dates have been corrected; each case keeps the date it was filed.")
+
+        # ---- closures, withdrawals and refunds ---------------------------------
+        rs = rows(f"SELECT internal_status, count(*) FROM {t}.cases WHERE internal_status ~* '(dismiss|withdraw|clos)' "
+                  f"GROUP BY 1 ORDER BY count(*) DESC")  # nosec B608  # schema from _schema() (letters, digits, _); fixed SQL fragments; values bound
+        add("closures", rs and "Dismissed, withdrawn and closed disputes: " + _pairs(rs) + ".")
+        r = one(f"SELECT count(*) FROM {t}.cases WHERE program_dates ? 'outreach_at' AND NOT {closed} "
+                f"AND coalesce(internal_status,'') !~* '^clos'")  # nosec B608  # schema from _schema() (letters, digits, _); fixed SQL fragments; values bound
+        if r:
+            add("closures", f"{_n(r[0], 'open dispute has', 'open disputes have')} the outreach to the filer recorded, so Close and refund can follow.")
+        rs = rows("SELECT kind || ' ' || lower(status), count(*), sum(amount_cents) FROM public.refunds WHERE tenant=%s "
+                  "GROUP BY 1 ORDER BY count(*) DESC", (tenant,))
+        if rs:
+            add("closures", f"Refunds issued: {sum(n for _, n, _ in rs)} in all -- " + ", ".join(f"{k}: {n} ({_money(v)})" for k, n, v in rs) + ".")
+        else:
+            add("closures", "No refunds have been issued.")
+
+        # ---- final orders ------------------------------------------------------
+        r = one(f"SELECT count(*) FILTER (WHERE internal_status ~* '^Final Order'), "
+                f"count(*) FILTER (WHERE program_dates ? 'date_final_order_sent'), "
+                f"count(*) FILTER (WHERE coalesce(details->>'final_order_number','') <> '') FROM {t}.cases")  # nosec B608  # schema from _schema() (letters, digits, _); fixed SQL fragments; values bound
+        if r:
+            add("final_orders", f"{_n(r[0], 'dispute is', 'disputes are')} at Final Order Issued; a final order was sent on "
+                                f"{_n(r[1], 'dispute', 'disputes')}; {r[2]} recorded a final order number.")
+        rs = rows(f"SELECT c.case_number, (c.program_dates->>'date_final_order_sent') FROM {t}.cases c "
+                  f"WHERE c.program_dates ? 'date_final_order_sent' ORDER BY c.program_dates->>'date_final_order_sent' DESC LIMIT 6")  # nosec B608  # schema from _schema() (letters, digits, _); fixed SQL fragments; values bound
+        add("final_orders", rs and "Most recent final orders sent: " + ", ".join(f"{n} ({d[:10]})" for n, d in rs) + ".")
     return out
 
 
 # What each category is called when a caller is told it is not theirs to ask.
 LABELS = {"caseload": "caseload", "parties": "who files (Reports)", "services": "services",
           "deadlines": "deadlines and turnaround (Ops and Reports)", "eligibility": "eligibility totals (Reports)",
-          "money": "amounts and awards (Financials)", "outcomes": "outcomes (Reports)"}
+          "money": "amounts and awards (Financials)", "outcomes": "outcomes (Reports)",
+          "assignment": "assignments and workload (Ops)", "qa": "the QA queue", "claims": "claims and partial eligibility (Reports)",
+          "corrections": "filed-date corrections (Reports)", "closures": "closures and refunds (Financials)",
+          "final_orders": "final orders (Reports)"}
 
 
 def matching(question: str) -> list[str]:

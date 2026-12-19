@@ -103,11 +103,15 @@ func graphFactCategories(p principal) []string {
 	if reports {
 		cats = append(cats, "parties", "eligibility", "outcomes")
 	}
+	if reports {
+		cats = append(cats, "claims", "corrections", "final_orders")
+	}
 	if reports || hasAnyRole(p, opsRoles...) {
-		cats = append(cats, "deadlines")
+		// assignment and the QA queue are what the Ops and queue screens show (2026-12-08)
+		cats = append(cats, "deadlines", "assignment", "qa")
 	}
 	if hasAnyRole(p, financialReadRoles...) {
-		cats = append(cats, "money")
+		cats = append(cats, "money", "closures")
 	}
 	return cats
 }
