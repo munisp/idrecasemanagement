@@ -150,14 +150,41 @@ search = OpenSearch(
 )
 
 
-def fetch_and_decrypt(tenant: str, object_key: str) -> bytes:
+def _vault_open(tenant: str, key: str, ct: bytes) -> bytes:
     import base64
-    ct = minio.get_object(DOC_BUCKET, object_key).read()
     resp = httpx.post(f"{VAULT}/docs/open", timeout=60, headers=VAULT_HEADERS, json={
-        "tenant": tenant, "key": object_key, "data_b64": base64.b64encode(ct).decode(),
+        "tenant": tenant, "key": key, "data_b64": base64.b64encode(ct).decode(),
     })
     resp.raise_for_status()
     return base64.b64decode(resp.json()["data_b64"])
+
+
+def fetch_and_decrypt(tenant: str, object_key: str, parts: list | None = None) -> bytes:
+    """A document's plaintext. parts is set for a file that came by secure upload link: case-api sealed it piece by
+    piece, each under its own key (sharestream.go), and opening it as one sealed file is refused by the vault."""
+    ct = minio.get_object(DOC_BUCKET, object_key).read()
+    if not parts:
+        return _vault_open(tenant, object_key, ct)
+    if sum(p["sealed_bytes"] for p in parts) != len(ct):
+        raise ValueError(f"{object_key}: the stored file does not match its list of pieces")
+    out, start = [], 0
+    for p in parts:
+        end = start + p["sealed_bytes"]
+        out.append(_vault_open(tenant, f"{object_key}#part-{p['n']}", ct[start:end]))
+        start = end
+    return b"".join(out)
+
+
+def sealed_parts(evt: dict, kind: str) -> list | None:
+    """The pieces a case document was sealed in, or None when it was sealed whole."""
+    if kind != "case":
+        return None
+    with psycopg.connect(DSN) as c:
+        row = c.execute(
+            f"SELECT parts FROM tenant_{evt['tenant']}.documents WHERE id=%s",  # nosec B608  # tenant checked by TENANT_RE in unwrap_cloudevent; values are bound
+            (evt["doc_id"],),
+        ).fetchone()
+    return row[0] if row else None
 
 
 def load_case(tenant: str, case_id: str) -> dict | None:
@@ -1263,7 +1290,7 @@ def process(evt: dict) -> None:
         # Quarantined by a doc.upload program rule — never analyze blocked bytes.
         mark(evt, "BLOCKED")
         return
-    raw = fetch_and_decrypt(evt["tenant"], evt["object_key"])
+    raw = fetch_and_decrypt(evt["tenant"], evt["object_key"], sealed_parts(evt, kind))
     # Magic-byte gate before any parsing: content the API allowlist can't
     # process (video, archives, unknown binaries — e.g. uploaded before the
     # edge policy existed) is refused cleanly instead of burning OCR/VLM work
