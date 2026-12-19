@@ -28,7 +28,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -353,28 +352,17 @@ func (s *server) respondingDocFile(actor string) http.HandlerFunc {
 			return
 		}
 		var key, filename string
+		var parts []byte
 		if err := s.db.QueryRow(r.Context(), fmt.Sprintf(`
-			SELECT object_key, coalesce(filename,'') FROM tenant_%s.documents
+			SELECT object_key, coalesce(filename,''), parts FROM tenant_%s.documents
 			WHERE id::text=$1 AND case_id::text=$2 AND NOT sealed AND folder IN ('INTAKE','PARTY_UPLOADS')
 			  AND NOT (content_type = 'text/html' AND left(coalesce(filename,''), 22) = 'Eligibility Checklist ')`, sanitizeTenant(tenant)),
-			docID, caseID).Scan(&key, &filename); err != nil {
+			docID, caseID).Scan(&key, &filename, &parts); err != nil {
 			http.Error(w, `{"error":"document not found"}`, http.StatusNotFound)
 			return
 		}
-		obj, err := s.docs.api.GetObject(r.Context(), docBucket, key)
-		if err != nil {
-			http.Error(w, `{"error":"object missing"}`, http.StatusNotFound)
-			return
-		}
-		defer obj.Close()
-		ct, err := io.ReadAll(obj)
-		if err != nil {
-			http.Error(w, `{"error":"object missing"}`, http.StatusNotFound)
-			return
-		}
-		pt, err := s.vaultOpenDoc(r, tenant, key, ct)
-		if err != nil {
-			http.Error(w, `{"error":"decrypt failed"}`, http.StatusBadGateway)
+		pt, ok := s.openCaseDocument(w, r, tenant, key, parts)
+		if !ok {
 			return
 		}
 		s.logAudit(r.Context(), tenant, caseID, "RESPONDENT_DOC_VIEWED", map[string]any{"doc_id": docID, "by": sc.subject, "as": sc.label})
