@@ -97,6 +97,19 @@ func wfClinical(f wfFacts) bool {
 	return wfFlag(f, "CODING_REVIEW_COMPLETE", "clinical_requested") || f.SummaryReviewType == "medical" || f.SummaryReviewType == "both"
 }
 
+// wfMedicalOnly: the dispute has a medical-necessity review and no coding review (client feedback 2026-12-19 #2).
+func wfMedicalOnly(f wfFacts) bool {
+	return f.Opts.CoderWhenNeeded && f.SummaryReviewType == "medical"
+}
+
+// wfNoCodingReview: completing this event ends the reviews of a medical-only dispute. The case workflow waits for the
+// coding review before the clinical one, so it must be told there is none -- it stayed at "Review In Progress" to the
+// end otherwise (found end to end on dev, 2026-12-19).
+func wfNoCodingReview(f wfFacts, signal string) bool {
+	_, coded := f.Act["CODING_REVIEW_COMPLETE"]
+	return signal == "CLINICAL_REVIEW_COMPLETE" && wfMedicalOnly(f) && !coded
+}
+
 var wfOwnerLabels = map[string]string{
 	"CASE_MANAGER": "Admin", "PM": "PM", "QA": "QA", "CODER": "Coder", "NURSE_PHYSICIAN": "Nurse Reviewer",
 	"ATTORNEY": "Attorney", "FINANCE": "Finance",
@@ -352,14 +365,14 @@ func buildWorkflowSteps(f wfFacts) []wfStep {
 	if !withdrawn && !closing {
 		// Client feedback 2026-12-19 #2: with "coder when needed", a medical-only dispute (as the Dispute Summary says)
 		// has no coding review: the Nurse Reviewer starts and does the review.
-		medicalOnly := f.Opts.CoderWhenNeeded && f.SummaryReviewType == "medical"
+		medicalOnly := wfMedicalOnly(f)
 		fullReviewOwner := "CODER"
 		if medicalOnly {
 			fullReviewOwner = "NURSE_PHYSICIAN"
 		}
 		// SOP step 7 (2026-11-26): the Coder records that the full review has started, once the plan's packet is in.
 		add("full_review", "Record that the full review has started", fullReviewOwner, "signal:FULL_REVIEW_INITIATED",
-			has("FULL_REVIEW_INITIATED") || has("CODING_REVIEW_COMPLETE") || f.Dates["coding_review_started_at"] != "" ||
+			has("FULL_REVIEW_INITIATED") || has("CODING_REVIEW_COMPLETE") || has("CLINICAL_REVIEW_COMPLETE") || f.Dates["coding_review_started_at"] != "" ||
 				f.Internal == "Review In Progress", // a case already in review before this step existed is not asked again
 			"The review clock starts on receipt of the health plan's complete packet.")
 		// Further reviewers (SOP step 10, 2026-11-26): each records their own review before the main one completes.
@@ -461,6 +474,9 @@ func buildWorkflowSteps(f wfFacts) []wfStep {
 	// the plan ever being notified.)
 	reached := -1
 	mapped := wfStatusReached[f.Internal]
+	if _, listed := done[mapped]; mapped == "coding_review" && !listed {
+		mapped = "clinical_review" // a medical-only dispute has no coding review
+	}
 	for i, st := range steps {
 		if st.Key == mapped || (strings.HasPrefix(mapped, "qa:") && st.Key == "send:"+strings.TrimPrefix(mapped, "qa:")) {
 			reached = i

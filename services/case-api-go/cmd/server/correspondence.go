@@ -1809,6 +1809,11 @@ func (s *server) letterLinkFor(r *http.Request, tenant, caseID, artifact, rfiTo 
 	}
 	page := ""
 	for side := range s.letterSides(r, tenant, caseID, artifact, rfiTo, to, cc) {
+		// The other side has the dispute in its portal only once it is found eligible: until then (an ineligible or
+		// dismissal letter) a link would lead it to a dispute it cannot open, so the letter goes in full.
+		if !s.sideJoined(r.Context(), tenant, caseID, side) {
+			return ""
+		}
 		org := s.sideContact(r.Context(), tenant, caseID, side).org
 		switch {
 		case strings.HasPrefix(org, "tpa:"):

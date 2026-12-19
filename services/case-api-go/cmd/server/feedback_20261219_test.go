@@ -205,3 +205,71 @@ func TestFeedbackLetterLinkNotice(t *testing.T) {
 		t.Error("only the parties' stage letters go as links (the Final Order package goes to AHCA)")
 	}
 }
+
+// A medical-only dispute has no Coder: the Nurse Reviewer must be able to record that the review has started, and the
+// step must not come back once the case moves on from "Review In Progress" (found end to end on dev, 2026-12-19).
+func TestFeedbackMedicalOnlyFullReview(t *testing.T) {
+	f := fbFacts()
+	f.Opts.CoderWhenNeeded = true
+	f.HasSummary, f.SummaryReviewType = true, "medical"
+	f.Letter = map[string]string{"acceptance": "SENT", "plan_notification": "SENT"}
+	f.Act["ESTIMATE_CONFIRMED"] = wfAct{Body: `{"requested":false}`}
+	f.Act["PLAN_RESPONSE_RECEIVED"] = wfAct{}
+	st, _ := stepOf(buildWorkflowSteps(f), "full_review")
+	if st.State != "next" {
+		t.Fatalf("starting the review is next: %+v", st)
+	}
+	for _, role := range st.OwnerRoles {
+		if !contains(signalRoleFloors["FULL_REVIEW_INITIATED"], role) {
+			t.Errorf("%s owns the step but may not record it", role)
+		}
+	}
+	f.Act["CLINICAL_REVIEW_COMPLETE"] = wfAct{}
+	f.Internal = "QA Final Determination"
+	if st, _ := stepOf(buildWorkflowSteps(f), "full_review"); st.State != "done" {
+		t.Errorf("the clinical review is done, so the review had started: %+v", st)
+	}
+}
+
+// Every role that owns a "signal:" step may send that signal, whatever the tenant's settings.
+func TestSignalStepOwnersMaySignal(t *testing.T) {
+	for _, medical := range []string{"medical", "coding", "both"} {
+		for _, on := range []bool{false, true} {
+			f := fbFacts()
+			f.HasSummary, f.SummaryReviewType = true, medical
+			f.Opts = wfOpts{CoderWhenNeeded: on, EstimateByCoder: on, NurseFinalizes: on, SummaryAfterEstimate: on}
+			for _, st := range buildWorkflowSteps(f) {
+				sig, ok := strings.CutPrefix(st.Action, "signal:")
+				floor := signalRoleFloors[sig]
+				if !ok || floor == nil {
+					continue
+				}
+				for _, role := range st.OwnerRoles {
+					if !contains(floor, role) {
+						t.Errorf("%s (%s review, settings %v): %s owns the step but may not send %s", st.Key, medical, on, role, sig)
+					}
+				}
+			}
+		}
+	}
+}
+
+// The case workflow waits for a coding review: on a medical-only dispute it is told there is none, and only then.
+func TestFeedbackNoCodingReview(t *testing.T) {
+	f := fbFacts()
+	f.Opts.CoderWhenNeeded, f.SummaryReviewType = true, "medical"
+	if !wfNoCodingReview(f, "CLINICAL_REVIEW_COMPLETE") {
+		t.Error("medical only: the workflow must be told there is no coding review")
+	}
+	if wfNoCodingReview(f, "FULL_REVIEW_INITIATED") {
+		t.Error("only when the clinical review is complete")
+	}
+	f.SummaryReviewType = "both"
+	if wfNoCodingReview(f, "CLINICAL_REVIEW_COMPLETE") {
+		t.Error("both reviews: the Coder's own review is waited for")
+	}
+	f.SummaryReviewType, f.Opts.CoderWhenNeeded = "medical", false
+	if wfNoCodingReview(f, "CLINICAL_REVIEW_COMPLETE") {
+		t.Error("setting off: the Coder still reviews")
+	}
+}
