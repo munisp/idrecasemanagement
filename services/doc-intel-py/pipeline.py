@@ -943,7 +943,15 @@ def stage_vlm_extract(ctx: dict, cfg: dict, schemas: dict) -> dict:
     # Page images only when the configured model actually consumes them —
     # with the text-only local Ollama default, rasterizing pages for the
     # VLM is pure waste (ensure_pages renders lazily on first real need).
-    pages = ensure_pages(ctx) if cfg.get("vision") else ctx.get("pages", [])
+    # A document read in several sections is read from its transcribed text
+    # alone. On CPU the thumbnail took ~45 s of every ~60 s call, it was not
+    # even the page the section came from, and it made the model reject the
+    # section, which was then asked again without it (2026-12-19: a 65-page
+    # scan ran for hours).
+    chunk_chars = cfg.get("chunk_chars", 12000)
+    chunks = _chunk_markdown(md, chunk_chars)
+    use_image = bool(cfg.get("vision")) and len(chunks) == 1
+    pages = ensure_pages(ctx) if use_image else ctx.get("pages", [])
     max_pages = cfg.get("max_pages", 3)
 
     # Confirmed live against this exact endpoint/model: a page thumbnailed to
@@ -962,7 +970,7 @@ def stage_vlm_extract(ctx: dict, cfg: dict, schemas: dict) -> dict:
         "only -- it may be too low-resolution to read in full; never let a "
         "blurry or hard-to-read image override what the transcribed text "
         "below clearly states. "
-    ) if cfg.get("vision") else ""
+    ) if use_image else ""
     atomic = bool(cfg.get("atomic", True))
     # The whole prompt is capped at 2000 chars (MAX_PROMPT_CHARS in
     # run_chunk). One typed question per field costs ~150 chars, so for a
@@ -1022,10 +1030,12 @@ def stage_vlm_extract(ctx: dict, cfg: dict, schemas: dict) -> dict:
             "USD, dates as they appear.\n"
         )
 
-    chunk_chars = cfg.get("chunk_chars", 12000)
-    chunks = _chunk_markdown(md, chunk_chars)
+    if len(chunks) > 1:
+        print(f"doc-intel reading: {len(chunks)} sections to read", flush=True)
 
     def run_chunk(i: int, chunk: str) -> dict:
+        if i and i % 10 == 0:
+            print(f"doc-intel reading: section {i + 1} of {len(chunks)}", flush=True)
         prompt = instructions
         if len(chunks) > 1:
             prompt += f"This is section {i + 1} of {len(chunks)} of one document.\n"
@@ -1066,7 +1076,7 @@ def stage_vlm_extract(ctx: dict, cfg: dict, schemas: dict) -> dict:
         # it doesn't trade away any of the layout-cue fidelity the image
         # was for. Thumbnail to a small fixed box before encoding instead
         # of sending the raw full-DPI render.
-        if cfg.get("vision"):
+        if use_image:
             max_px = cfg.get("vlm_image_max_px", 650)
             for page in pages[i * max_pages:(i + 1) * max_pages] or pages[:max_pages]:
                 # The thumbnail is a layout cue, not the source of the values
