@@ -76,6 +76,25 @@ def features_for(tenant: str) -> dict:
     return flags
 
 
+def letter_finalizer(c, tenant: str, case_id: str) -> str:
+    """The role that checks a decision letter before QA: the Attorney, or the
+    Nurse Reviewer when nurse_finalizes is on and the case has a medical
+    review -- the same rule as case-api's nurseFinalizesCase. The setting is
+    off unless the tenant turned it on."""
+    if features_for(tenant).get("nurse_finalizes") is not True:
+        return "ATTORNEY"
+    row = c.execute(
+        f"SELECT details->'dispute_summary'->>'review_type' FROM tenant_{tenant}.cases WHERE id::text=%s",  # nosec B608  # tenant checked by TENANT_RE when the request is read; values are bound
+        (str(case_id),)).fetchone()
+    if row and row[0] in ("medical", "both"):
+        return "NURSE_PHYSICIAN"
+    row = c.execute(
+        """SELECT body FROM public.case_activities WHERE tenant=%s AND case_id::text=%s AND type='CODING_REVIEW_COMPLETE'
+           ORDER BY created_at DESC LIMIT 1""", (tenant, str(case_id))).fetchone()
+    asked = bool(row) and '"clinical_requested":true' in (row[0] or "").replace(" ", "")
+    return "NURSE_PHYSICIAN" if asked else "ATTORNEY"
+
+
 def load_citations(tenant: str, case_id: str) -> dict:
     """Determination-letter auto-citation: the extracted codes, denial date,
     determination amount and rationale the letter relies on, flattened to
@@ -350,7 +369,8 @@ def handle(evt: dict) -> None:
             )
             print(f"[lettergen] {tenant}/{case_id}: {key} -> {filename} (record)", flush=True)
             return
-        # Every letter goes through QA before it is mailed (G4). A decision letter is the Attorney's to check first
+        # Every letter goes through QA before it is mailed (G4). A decision letter is the Attorney's (or the
+        # Nurse Reviewer's) to check first
         # (change log #14): whether this is its first version or an updated one, said in the Attorney's notice.
         earlier = c.execute(
             "SELECT count(*) FROM public.qa_reviews WHERE tenant=%s AND case_id::text=%s AND artifact=%s",
@@ -364,16 +384,17 @@ def handle(evt: dict) -> None:
              body_preview, requested_by, evt.get("requested_by_sub") or ""),
         )
         if key in DECISION_LETTERS:
-            # The decision letter goes to the Attorney named on the case (with the Tenant Admin, the Admin and the PM,
+            # The decision letter goes to whoever finalizes it, the Attorney or the Nurse Reviewer named on the case (with the
+            # Tenant Admin, the Admin and the PM,
             # who hear every case); QA hears of it once the Attorney approves it (case-api).
             what = "An updated version of the decision letter" if earlier else "A new decision letter"
             c.execute(
                 """INSERT INTO public.notifications (tenant, user_sub, type, body, link)
                    SELECT %s, t, 'DECISION_LETTER_DRAFTED', %s, '#/qa'
                    FROM (SELECT unnest(ARRAY['role:TENANT_ADMIN','role:CASE_MANAGER','role:PM']) AS t
-                         UNION SELECT user_id FROM public.case_helpers WHERE tenant=%s AND case_id::text=%s AND role='ATTORNEY') x""",
+                         UNION SELECT user_id FROM public.case_helpers WHERE tenant=%s AND case_id::text=%s AND role=%s) x""",
                 (tenant, f"Case {fields['case_number']}: {what} was submitted by {requested_by} — awaiting your review",
-                 tenant, str(case_id)),
+                 tenant, str(case_id), letter_finalizer(c, tenant, str(case_id))),
             )
         else:
             # Who hears it (2026-11-26): the Tenant Admin, the Admin and the PM always; the case's QA (case_helpers), or
