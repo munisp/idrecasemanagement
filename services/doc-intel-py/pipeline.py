@@ -1025,7 +1025,13 @@ def stage_vlm_extract(ctx: dict, cfg: dict, schemas: dict) -> dict:
     chunk_chars = cfg.get("chunk_chars", 12000)
     chunks = _chunk_markdown(md, chunk_chars)
 
+    # A long scan takes hours and gave no sign of how far it had got.
+    if len(chunks) > 1:
+        print(f"doc-intel reading: {len(chunks)} sections to read", flush=True)
+
     def run_chunk(i: int, chunk: str) -> dict:
+        if i and i % 10 == 0:
+            print(f"doc-intel reading: section {i + 1} of {len(chunks)}", flush=True)
         prompt = instructions
         if len(chunks) > 1:
             prompt += f"This is section {i + 1} of {len(chunks)} of one document.\n"
