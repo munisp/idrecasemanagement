@@ -76,12 +76,21 @@ func buildDocSteps(f wfFacts, steps []wfStep) wfDoc {
 		add(wfDocStep{Title: "Ineligibility Letter issued", Detail: "On or before day 13", Keys: keys(letter("ineligible"), letter("dismissal")), Clock: "INITIAL_REVIEW"})
 		closeCase()
 	default:
-		add(wfDocStep{Title: "Case deemed Eligible", Keys: []string{"dispute_summary"}, done: f.HasElig && f.EligResult == "ELIGIBLE"})
+		// Client feedback 2026-12-19 #5: the summary sits at the review (step 12) when the tenant chose so.
+		earlySummary, reviewKeys := []string{"dispute_summary"}, []string{"coding_review", "clinical_review", "report_save", "report_generate"}
+		if f.Opts.summaryAtReview() {
+			earlySummary, reviewKeys = nil, append([]string{"dispute_summary"}, reviewKeys...)
+		}
+		add(wfDocStep{Title: "Case deemed Eligible", Keys: earlySummary, done: f.HasElig && f.EligResult == "ELIGIBLE"})
 		note := ""
 		if _, ok := f.Act["ESTIMATE_CONFIRMED"]; ok || f.Letter["acceptance"] != "" {
 			note = map[bool]string{true: "Cost estimate requested: Yes", false: "Cost estimate requested: No"}[estimate]
 		}
-		conf := wfDocStep{Title: "Confirm if Cost Estimate requested", Keys: []string{"estimate_confirm"}, Note: note}
+		confirmKeys := []string{"estimate_confirm"}
+		if f.Opts.summaryAtReview() {
+			confirmKeys = append(confirmKeys, "case_info", "summary_coder", "summary_aor", "summary_aor_revised")
+		}
+		conf := wfDocStep{Title: "Confirm if Cost Estimate requested", Keys: confirmKeys, Note: note}
 		if !estimate {
 			conf.Detail = "If no cost estimate is requested, no cost estimate email is sent and the cost estimate language is removed from the Acceptance letter and email"
 		}
@@ -145,7 +154,7 @@ func buildDocSteps(f wfFacts, steps []wfStep) wfDoc {
 				Note: map[bool]string{true: "An RFI was sent", false: ""}[rfi]})
 			add(wfDocStep{Title: "Clinical/Coding review completed", Detail: "Target review period: 5-6 days",
 				// Change log #14: the reviews end with the drafter's decision letter.
-				Keys: []string{"coding_review", "clinical_review", "report_save", "report_generate"}, Clock: "CLINICAL_CODING_REVIEW"})
+				Keys: reviewKeys, Clock: "CLINICAL_CODING_REVIEW"})
 			attorneyClock := "ATTORNEY_START"
 			if f.Dates["attorney_review_started_at"] != "" {
 				attorneyClock = "ATTORNEY_REVIEW"

@@ -148,7 +148,7 @@
   const FEATURE_DEFAULT_OFF = { onboarding_required: true, deid_hold_mail: true,
     // Client feedback 2026-12-19 (features.go)
     override_approval: true, checklist_required: true, coder_when_needed: true, estimate_by_coder: true,
-    nurse_finalizes: true, summary_after_estimate: true, letters_as_links: true };
+    nurse_finalizes: true, summary_after_estimate: true, summary_at_review: true, letters_as_links: true };
   const feature = (n) => (FEATURE_DEFAULT_OFF[n] ? FEATURES[n] === true : FEATURES[n] !== false);
   // The switches change while people are signed in (a tenant admin's Feature toggles): read them again as
   // pages open, at most every 15 seconds, and at once after a change (App.featuresChanged()).

@@ -116,6 +116,10 @@ func (s *server) setDisputeSummary(w http.ResponseWriter, r *http.Request) {
 	if adminWrites {
 		writers, who = []string{"CASE_MANAGER", "FEDERAL_ADMIN", "PLATFORM_ADMIN"}, "the Admin"
 	}
+	if adminWrites && s.featureEnabled(r, tenant, "summary_at_review") {
+		s.setDisputeSummaryAtReview(w, r, p, tenant, caseID)
+		return
+	}
 	if !hasAnyRole(p, writers...) {
 		http.Error(w, fmt.Sprintf(`{"error":"forbidden: the Dispute Summary is completed by %s"}`, who), http.StatusForbidden)
 		return
@@ -339,8 +343,8 @@ func (s *server) verifyDisputeSummary(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"the note is limited to 4000 characters"}`, http.StatusBadRequest)
 		return
 	}
-	cur := s.storedSummaryKeys(r, tenant, caseID, "summary")
-	if cur["summary"] == nil {
+	cur := s.storedSummaryKeys(r, tenant, caseID, "summary", "review_type")
+	if cur["summary"] == nil && cur["review_type"] == nil {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "the Admin has not written the Dispute Summary yet"})
 		return
 	}

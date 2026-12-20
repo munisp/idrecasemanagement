@@ -88,6 +88,7 @@ type wfOpts struct {
 	CoderWhenNeeded      bool `json:"coder_when_needed"`      // the Admin writes the Dispute Summary; the Coder joins for a missing AOR or a coding review
 	EstimateByCoder      bool `json:"estimate_by_coder"`      // the Coder confirms, prepares and revises the cost estimate
 	NurseFinalizes       bool `json:"nurse_finalizes"`        // the Nurse Reviewer's approval finalizes a medical-necessity decision letter
+	SummaryAtReview      bool `json:"summary_at_review"`      // the Admin records the case information early; the Coder writes the summary at the review (with coder_when_needed)
 	SummaryAfterEstimate bool `json:"summary_after_estimate"` // the cost-estimate question comes before the Dispute Summary
 }
 
@@ -101,6 +102,10 @@ func wfClinical(f wfFacts) bool {
 func wfMedicalOnly(f wfFacts) bool {
 	return f.Opts.CoderWhenNeeded && f.SummaryReviewType == "medical"
 }
+
+// summaryAtReview: the Dispute Summary is written at the review, SOP step 12 (client feedback 2026-12-19 #5). It
+// builds on the Admin's early record of the case information, so it only applies with coder_when_needed.
+func (o wfOpts) summaryAtReview() bool { return o.SummaryAtReview && o.CoderWhenNeeded }
 
 // wfNoCodingReview: completing this event ends the reviews of a medical-only dispute. The case workflow waits for the
 // coding review before the clinical one, so it must be told there is none -- it stayed at "Review In Progress" to the
@@ -268,9 +273,17 @@ func buildWorkflowSteps(f wfFacts) []wfStep {
 			if opt.CoderWhenNeeded {
 				owner, hint = "CASE_MANAGER", "Case details are filled in from the filing; say which review is needed, and whether the Coder is needed."
 			}
-			add("dispute_summary", "Complete the Dispute Summary", owner, "summary", f.HasSummary, hint)
-			if opt.CoderWhenNeeded && f.HasSummary && f.SummaryNeedsCoder {
-				add("summary_coder", "Verify the Dispute Summary (Coder)", "CODER", "summary_verify", f.SummaryCoderVerified,
+			recorded, verify := f.HasSummary, "Verify the Dispute Summary (Coder)"
+			if opt.summaryAtReview() {
+				// A case whose summary was written before the setting was turned on has its information recorded.
+				recorded, verify = f.SummaryReviewType != "" || f.HasSummary, "Verify the case information (Coder)"
+				add("case_info", "Record the case information and the review needed", owner, "summary_info", recorded,
+					"Filled in from the filing; say which review is needed, and whether the AOR may be missing. The summary itself is written at the review.")
+			} else {
+				add("dispute_summary", "Complete the Dispute Summary", owner, "summary", recorded, hint)
+			}
+			if opt.CoderWhenNeeded && recorded && f.SummaryNeedsCoder {
+				add("summary_coder", verify, "CODER", "summary_verify", f.SummaryCoderVerified,
 					"The Admin asked for the Coder: check the case details and the review needed, and flag a missing AOR.")
 			}
 			// A missing AOR found in the Dispute Summary goes to the Attorney (client feedback 2026-12-19 #2).
@@ -298,8 +311,13 @@ func buildWorkflowSteps(f wfFacts) []wfStep {
 		add("estimate_confirm", "Confirm if Cost Estimate requested", estOwner, "signal:ESTIMATE_CONFIRMED",
 			has("ESTIMATE_CONFIRMED") || f.Letter["acceptance"] != "", "The filing packet's “estimate requested” box.")
 		steps[len(steps)-1].OwnerRoles = []string{estOwner, "PM"}
+		// Written at the review: its early part says which review is needed, which the estimate is worked out from.
+		infoFirst := opt.SummaryAfterEstimate && opt.summaryAtReview()
+		if infoFirst {
+			summarySteps()
+		}
 		if !estimate {
-			if opt.SummaryAfterEstimate {
+			if opt.SummaryAfterEstimate && !infoFirst {
 				summarySteps() // no estimate: straight on to the Dispute Summary
 			}
 			letter("acceptance", "Acceptance letter", "CASE_MANAGER", "PM")
@@ -307,7 +325,7 @@ func buildWorkflowSteps(f wfFacts) []wfStep {
 		if estimate {
 			add("estimate", "Prepare the full review cost estimate", estOwner, "estimate", f.HasEstimate,
 				"Pick the figure from the Estimated Cost Matrix (the suggested figure is filled in when the tenant set one).")
-			if opt.SummaryAfterEstimate {
+			if opt.SummaryAfterEstimate && !infoFirst {
 				summarySteps()
 			}
 			// Change log 2026-11-25 #13: the Cost Estimate, then the acceptance -- both drafted, both through QA, and
@@ -375,6 +393,18 @@ func buildWorkflowSteps(f wfFacts) []wfStep {
 			has("FULL_REVIEW_INITIATED") || has("CODING_REVIEW_COMPLETE") || has("CLINICAL_REVIEW_COMPLETE") || f.Dates["coding_review_started_at"] != "" ||
 				f.Internal == "Review In Progress", // a case already in review before this step existed is not asked again
 			"The review clock starts on receipt of the health plan's complete packet.")
+		if medicalOnly {
+			steps[len(steps)-1].OwnerRoles = []string{"NURSE_PHYSICIAN", "DOCTOR", "NURSE"}
+		}
+		// Client feedback 2026-12-19 #5: the Dispute Summary at step 12, the Coder's, before the review can be completed.
+		// A medical-only dispute has no Coder: the Nurse Reviewer, who does its review, writes it.
+		if f.Opts.summaryAtReview() {
+			add("dispute_summary", "Complete the Dispute Summary", fullReviewOwner, "summary", f.HasSummary,
+				"From the case information recorded by the Admin. The review can't be completed without it.")
+			if medicalOnly {
+				steps[len(steps)-1].OwnerRoles = []string{"NURSE_PHYSICIAN", "DOCTOR", "NURSE"}
+			}
+		}
 		// Further reviewers (SOP step 10, 2026-11-26): each records their own review before the main one completes.
 		furtherReview := func(role, kind string) {
 			for _, x := range f.Reviewers {
@@ -383,9 +413,7 @@ func buildWorkflowSteps(f wfFacts) []wfStep {
 				}
 			}
 		}
-		if medicalOnly {
-			steps[len(steps)-1].OwnerRoles = []string{"NURSE_PHYSICIAN", "DOCTOR", "NURSE"}
-		} else {
+		if !medicalOnly {
 			furtherReview("CODER", "Coding")
 			add("coding_review", "Coding review", "CODER", "signal:CODING_REVIEW_COMPLETE", has("CODING_REVIEW_COMPLETE"),
 				"Decide whether clinical review is needed.")
@@ -627,7 +655,8 @@ func (s *server) workflowFacts(ctx context.Context, tenant, caseID string) (wfFa
 	flags := s.featureFlagsCtx(ctx, tenant)
 	on := func(k string) bool { v, ok := flags[k]; return ok && v } // all of these are off unless turned on
 	f.Opts = wfOpts{ChecklistRequired: on("checklist_required"), CoderWhenNeeded: on("coder_when_needed"),
-		EstimateByCoder: on("estimate_by_coder"), NurseFinalizes: on("nurse_finalizes"), SummaryAfterEstimate: on("summary_after_estimate")}
+		EstimateByCoder: on("estimate_by_coder"), NurseFinalizes: on("nurse_finalizes"), SummaryAfterEstimate: on("summary_after_estimate"),
+		SummaryAtReview: on("summary_at_review")}
 	if f.Opts.ChecklistRequired {
 		_ = s.db.QueryRow(ctx, `SELECT count(*) FROM public.case_checklists WHERE tenant=$1 AND case_id=$2 AND stage='ELIGIBILITY' AND NOT done`,
 			tenant, caseID).Scan(&f.EligChecklistOpen)
@@ -857,7 +886,8 @@ func wfHardGate(f wfFacts, steps []wfStep, action string) string {
 	if !f.Opts.ChecklistRequired {
 		return ""
 	}
-	gates := map[string]string{"elig_checklist": "Complete the Eligibility checklist first", "dispute_summary": "Complete the Dispute Summary first"}
+	gates := map[string]string{"elig_checklist": "Complete the Eligibility checklist first", "dispute_summary": "Complete the Dispute Summary first",
+		"case_info": "Record the case information and the review needed first"}
 	pending := ""
 	for _, st := range steps {
 		if st.Action == action && pending != "" {
