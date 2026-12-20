@@ -563,7 +563,18 @@ func (s *server) getChecklist(w http.ResponseWriter, r *http.Request) {
 	if cfg := s.loadProgram(r, tenant); cfg != nil {
 		owners = cfg.ChecklistOwners
 	}
+	// done_by is the person's account id (or "auto: <reason>"): show their name.
+	subs := make([]string, 0, len(out))
 	for _, row := range out {
+		if by, _ := row["done_by"].(string); by != "" && !strings.HasPrefix(by, "auto:") {
+			subs = append(subs, by)
+		}
+	}
+	names := s.resolveSubjectNames(r.Context(), subs)
+	for _, row := range out {
+		if by, _ := row["done_by"].(string); names[by] != "" {
+			row["done_by_name"] = names[by]
+		}
 		role := owners[fmt.Sprint(row["item"])]
 		row["owner_role"] = role
 		row["owner"] = wfOwnerLabels[role]

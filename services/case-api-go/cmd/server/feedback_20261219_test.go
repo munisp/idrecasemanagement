@@ -273,3 +273,64 @@ func TestFeedbackNoCodingReview(t *testing.T) {
 		t.Error("setting off: the Coder still reviews")
 	}
 }
+
+func TestFeedbackSummaryAtReview(t *testing.T) {
+	f := fbFacts()
+	f.Opts = wfOpts{ChecklistRequired: true, CoderWhenNeeded: true, EstimateByCoder: true, NurseFinalizes: true, SummaryAfterEstimate: true, SummaryAtReview: true}
+	f.Act["ESTIMATE_CONFIRMED"] = wfAct{Body: `{"requested":true}`}
+	steps := buildWorkflowSteps(f)
+	if !strings.Contains(order(steps), "estimate_confirm,case_info,estimate,") {
+		t.Fatalf("the review needed is recorded before the estimate: %s", order(steps))
+	}
+	if st, _ := stepOf(steps, "case_info"); st.State != "next" || st.OwnerRoles[0] != "CASE_MANAGER" {
+		t.Fatalf("the Admin records the case information next: %+v", st)
+	}
+	if !strings.Contains(order(steps), "full_review,dispute_summary,coding_review") {
+		t.Fatalf("the summary is written at the review: %s", order(steps))
+	}
+	if st, _ := stepOf(steps, "dispute_summary"); st.OwnerRoles[0] != "CODER" {
+		t.Errorf("the Coder writes it: %v", st.OwnerRoles)
+	}
+	if wfHardGate(f, steps, "estimate") == "" {
+		t.Error("the estimate waits for the case information")
+	}
+	// Step 12 of the client's 17-step list with a cost estimate.
+	f.SummaryReviewType, f.SummaryNeedsCoder = "both", true
+	for _, d := range buildDocSteps(f, buildWorkflowSteps(f)).Steps {
+		if contains(d.Keys, "dispute_summary") && d.N != 12 {
+			t.Errorf("the summary sits at step 12, got %d (%s)", d.N, d.Title)
+		}
+	}
+	f.SummaryCoderVerified, f.HasEstimate = true, true
+	f.Letter = map[string]string{"estimate_cost": "SENT", "acceptance": "SENT", "plan_notification": "SENT"}
+	f.Act["ESTIMATE_PERMISSION"], f.Act["PLAN_RESPONSE_RECEIVED"], f.Act["FULL_REVIEW_INITIATED"] = wfAct{Body: `{"granted":true}`}, wfAct{}, wfAct{}
+	steps = buildWorkflowSteps(f)
+	if st, _ := stepOf(steps, "dispute_summary"); st.State != "next" {
+		t.Errorf("the summary is next once the review has started: %s", order(steps))
+	}
+	if wfHardGate(f, steps, "signal:CODING_REVIEW_COMPLETE") == "" {
+		t.Error("the coding review can't be completed without the summary")
+	}
+	// Medical only: no Coder, so the Nurse Reviewer writes it.
+	f.SummaryReviewType, f.SummaryNeedsCoder = "medical", false
+	steps = buildWorkflowSteps(f)
+	for _, k := range []string{"full_review", "dispute_summary"} {
+		if st, _ := stepOf(steps, k); st.OwnerRoles[0] != "NURSE_PHYSICIAN" {
+			t.Errorf("medical only: %s is the Nurse Reviewer's, got %v", k, st.OwnerRoles)
+		}
+	}
+	// A case whose summary was written before the setting was turned on is not asked again.
+	f.HasSummary, f.SummaryReviewType = true, ""
+	steps = buildWorkflowSteps(f)
+	for _, k := range []string{"case_info", "dispute_summary"} {
+		if st, _ := stepOf(steps, k); st.State != "done" {
+			t.Errorf("%s stays done on an older case: %s", k, st.State)
+		}
+	}
+	// On its own the setting changes nothing.
+	f = fbFacts()
+	f.Opts.SummaryAtReview = true
+	if !strings.Contains(order(buildWorkflowSteps(f)), "dispute_summary,estimate_confirm") {
+		t.Errorf("without coder_when_needed the order is unchanged: %s", order(buildWorkflowSteps(f)))
+	}
+}

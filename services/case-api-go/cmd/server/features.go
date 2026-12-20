@@ -66,6 +66,7 @@ var registeredFeatures = map[string]bool{
 	"estimate_by_coder":      true, // the Coder confirms, prepares and revises the cost estimate (instead of the Admin)
 	"nurse_finalizes":        true, // a medical-necessity decision letter is final once the Nurse approves it (no Attorney step)
 	"summary_after_estimate": true, // the cost-estimate question comes before the Dispute Summary
+	"summary_at_review":      true, // with coder_when_needed: the Admin records the case information early, the Coder writes the Dispute Summary at the review (SOP step 12)
 	"letters_as_links":       true, // stage letters reach the parties as a sign-in link to the letter, not its text
 }
 
@@ -75,7 +76,7 @@ var tenantAdminRoles = []string{"TENANT_ADMIN", "PLATFORM_ADMIN", "FEDERAL_ADMIN
 // featureDefaultOff are the flags a tenant has to turn on; every other flag is on until turned off.
 var featureDefaultOff = map[string]bool{"onboarding_required": true, "deid_hold_mail": true,
 	"override_approval": true, "checklist_required": true, "coder_when_needed": true, "estimate_by_coder": true,
-	"nurse_finalizes": true, "summary_after_estimate": true, "letters_as_links": true}
+	"nurse_finalizes": true, "summary_after_estimate": true, "letters_as_links": true, "summary_at_review": true}
 
 // featureEnabled reads the tenant's flags fresh (no cache — an admin toggle
 // applies to the very next request). Absent flag or absent row = on, except featureDefaultOff.

@@ -186,7 +186,7 @@ const Views = (() => {
   async function suggestEstimate(id, form) {
     try {
       const r = await Api.program.costEstimateSuggestion(id);
-      if (!r.available) { UI.toast("No suggestion: set the fees by review type (Configuration → Fee estimate), or record the review type in the Dispute Summary.", { kind: "warn", duration: 9000 }); return; }
+      if (!r.available) { UI.toast("No suggestion: set the fees by review type (“Fee estimate at filing”, on the Templates and Billing pages), or record the review type in the Dispute Summary.", { kind: "warn", duration: 9000 }); return; }
       form.estimate.value = (r.cents / 100).toFixed(2);
       form.basis.value = `Suggested: ${r.basis}${r.review_type ? ` (${r.review_type} review)` : ""}${r.claims ? `, ${r.claims} claim${r.claims === 1 ? "" : "s"}` : ""}`;
       UI.toast("Suggested estimate filled in — check it and save");
@@ -203,6 +203,8 @@ const Views = (() => {
     const adminWrites = App.feature("coder_when_needed");
     const mine = adminWrites ? can("CASE_MANAGER", "FEDERAL_ADMIN", "PLATFORM_ADMIN") : can("CODER", "FEDERAL_ADMIN", "PLATFORM_ADMIN");
     const ro = mine ? "" : "disabled";
+    // Client feedback 2026-12-19 #5: the Admin records the case information early, the summary itself is written at the review.
+    const atReview = adminWrites && App.feature("summary_at_review");
     const info = ds.case_info || {}, ver = info.verified || {}, d = c.details || {};
     const network = info.network || (d.contracted === true ? "in_network" : d.contracted === false ? "out_of_network" : "");
     const rt = ds.review_type || (ds.coding_review_required === false ? "medical" : "");
@@ -210,8 +212,10 @@ const Views = (() => {
     // Change log #4: the estimate shown to the filer at filing is the starting value until the estimate is recorded.
     const preview = (c.details || {}).fee_estimate_preview_cents;
     const est = ds.full_review_estimate_cents != null ? (ds.full_review_estimate_cents / 100).toFixed(2) : preview != null ? (preview / 100).toFixed(2) : "";
-    return `<details class="prog-sec" id="p-summary-details" data-wf="summary summary_verify" data-wf-roles="${adminWrites ? "CASE_MANAGER CODER" : "CODER"}"><summary>Dispute Summary (${adminWrites ? "Admin, verified by the Coder when needed" : "Coder"})</summary>
-      <p class="muted">${adminWrites
+    return `<details class="prog-sec" id="p-summary-details" data-wf="summary summary_info summary_verify" data-wf-roles="${atReview ? "CASE_MANAGER CODER NURSE_PHYSICIAN DOCTOR NURSE" : adminWrites ? "CASE_MANAGER CODER" : "CODER"}"><summary>Dispute Summary (${atReview ? "case information by the Admin, summary by the Coder at the review" : adminWrites ? "Admin, verified by the Coder when needed" : "Coder"})</summary>
+      <p class="muted">${atReview
+        ? "The Admin records the case information and the review needed. The Coder checks it when the AOR may be missing or a coding review is needed, and writes the summary at the review. On a medical-only dispute the Nurse Reviewer writes it."
+        : adminWrites
         ? "Completed by the Admin from the case information below. The Coder is asked to verify it when the AOR may be missing or a coding review is needed."
         : "Completed by the Coder: the plan type as verified from the plan's letterhead, the case details and the summary of the dispute."}
         ${ds.by ? `<br/><span class="form-stamp">Last saved by ${esc(ds.by)}, ${fmtDate(ds.at)}</span>` : ""}
@@ -241,17 +245,34 @@ const Views = (() => {
               ? `<label><input type="checkbox" name="aor_doubt" ${ds.aor_doubt ? "checked" : ""} ${ro} /> The AOR may be missing — the Coder checks it</label>`
               : `<label><input type="checkbox" name="aor_missing" ${ds.aor_missing ? "checked" : ""} ${ro} /> The AOR is missing — the Attorney rules on it</label>`}
           </div></div>
-        <div class="field-group"><h4>Dispute</h4>
+        ${atReview ? "" : `<div class="field-group"><h4>Dispute</h4>
           <label>Summary of the dispute
-            <textarea name="summary" rows="4" placeholder="What is in dispute and why, in a sentence or two" ${mine ? "" : "readonly"}>${esc(ds.summary || "")}</textarea></label></div>
-        ${mine ? `<button class="mini">Save Dispute Summary</button>` : ""}</form>
-      ${adminWrites && ds.needs_coder ? sopSummaryVerifyHtml(id, ds) : ""}</details>`;
+            <textarea name="summary" rows="4" placeholder="What is in dispute and why, in a sentence or two" ${mine ? "" : "readonly"}>${esc(ds.summary || "")}</textarea></label></div>`}
+        ${mine ? `<button class="mini">${atReview ? "Save case information" : "Save Dispute Summary"}</button>` : ""}</form>
+      ${adminWrites && ds.needs_coder ? sopSummaryVerifyHtml(id, ds, atReview) : ""}
+      ${atReview ? sopSummaryTextHtml(id, c, ds, info, network) : ""}</details>`;
+  }
+  // The summary itself (summary_at_review, client feedback 2026-12-19 #5), beside the case information it is written from.
+  function sopSummaryTextHtml(id, c, ds, info, network) {
+    const medical = ds.review_type === "medical", who = medical ? "Nurse Reviewer" : "Coder";
+    const mine = !!ds.review_type && (medical ? can("NURSE_PHYSICIAN", "DOCTOR", "NURSE", "FEDERAL_ADMIN", "PLATFORM_ADMIN") : can("CODER", "FEDERAL_ADMIN", "PLATFORM_ADMIN"));
+    const facts = [["Provider", (c.details || {}).provider_org], ["Health plan", (c.details || {}).health_plan], ["Health plan type", ds.plan_type],
+      ["Disputed amount", c.disputed_amount_cents != null ? usdC(c.disputed_amount_cents) : ""], ["Disputed issue", info.disputed_issue],
+      ["Network status", { in_network: "In network", out_of_network: "Out of network", unknown: "Not known" }[network]],
+      ["Review needed", { coding: "Coding", medical: "Medical", both: "Coding and medical" }[ds.review_type]]].filter(([, v]) => v);
+    return `<form class="form summary-text" onsubmit="event.preventDefault(); Views.saveSummaryText('${id}',this)">
+      <div class="field-group"><h4>Summary of the dispute <span class="field-hint">— written by the ${who} at the review</span></h4>
+        ${ds.review_type ? `<p class="muted">${facts.map(([l, v]) => `<b>${esc(l)}:</b> ${esc(String(v))}`).join(" · ")}</p>` : `<p class="muted">Waiting for the Admin to record the case information.</p>`}
+        <label>Summary
+          <textarea name="summary" rows="4" placeholder="What is in dispute and why, in a sentence or two" ${mine ? "" : "readonly"}>${esc(ds.summary || "")}</textarea></label>
+        ${ds.summary_by ? `<span class="form-stamp">Written by ${esc(ds.summary_by)}, ${fmtDate(ds.summary_at)}</span>` : ""}</div>
+      ${mine ? `<button class="mini">Save Dispute Summary</button>` : ""}</form>`;
   }
   // The Coder's check of the Admin's Dispute Summary (coder_when_needed, client feedback 2026-12-19 #2).
-  function sopSummaryVerifyHtml(id, ds) {
+  function sopSummaryVerifyHtml(id, ds, atReview) {
     const mine = can("CODER", "FEDERAL_ADMIN", "PLATFORM_ADMIN"), ro = mine ? "" : "disabled", cv = ds.coder_verified || {}, done = cv.verified || {};
     const why = [ds.aor_doubt ? "the AOR may be missing" : "", ds.review_type && ds.review_type !== "medical" ? "a coding review is needed" : ""].filter(Boolean).join("; ");
-    const items = [["case_details", "Case details (health plan, amount, claims, network)"], ["disputed_issue", "Disputed issue"], ["summary", "Summary of the dispute"]];
+    const items = [["case_details", "Case details (health plan, amount, claims, network)"], ["disputed_issue", "Disputed issue"], ["summary", "Summary of the dispute"]].filter(([k]) => !atReview || k !== "summary");
     return `<form class="form summary-verify" onsubmit="event.preventDefault(); Views.verifyDisputeSummaryFn('${id}',this)">
       <div class="field-group"><h4>Coder's check${why ? ` <span class="field-hint">— asked for because ${esc(why)}</span>` : ""}</h4>
         <div class="field-grid">
@@ -1005,7 +1026,7 @@ const Views = (() => {
   async function saveDisputeSummary(id, form) {
     const rt = form.review_type ? form.review_type.value : "";
     const body = { plan_type: form.plan_type.value, plan_type_verified_from_letterhead: form.verified.checked,
-      summary: form.summary.value,
+      ...(form.summary ? { summary: form.summary.value } : { part: "info" }),
       packet_verified: Object.fromEntries([...form.querySelectorAll('input[name="pv"]')].map((x) => [x.value, x.checked])),
       // Client feedback 2026-12-19 #2/#5: the case details, the review needed and the AOR.
       case_info: { disputed_issue: form.disputed_issue.value, network: form.network.value,
@@ -1014,7 +1035,11 @@ const Views = (() => {
     if (rt) body.coding_review_required = rt !== "medical";
     if (form.aor_doubt) body.aor_doubt = form.aor_doubt.checked;
     if (form.aor_missing) body.aor_missing = form.aor_missing.checked;
-    try { await Api.program.setDisputeSummary(id, body); UI.toast("Dispute Summary saved"); wfRefresh([500]); }
+    try { await Api.program.setDisputeSummary(id, body); UI.toast(form.summary ? "Dispute Summary saved" : "Case information saved"); wfRefresh([500]); }
+    catch (e) { UI.toast(e.message, { kind: "warn", duration: 8000 }); }
+  }
+  async function saveSummaryText(id, form) {
+    try { await Api.program.setDisputeSummary(id, { part: "summary", summary: form.summary.value }); UI.toast("Dispute Summary saved"); wfRefresh([500]); }
     catch (e) { UI.toast(e.message, { kind: "warn", duration: 8000 }); }
   }
   async function verifyDisputeSummaryFn(id, form) {
@@ -1060,7 +1085,7 @@ const Views = (() => {
   }
   const WF_STAGE_LETTERS = ["acceptance", "ineligible", "estimate_cost", "plan_notification", "final_order", "final_order_rationale_copy"];
   const WF_BUTTON = (a) => (a.startsWith("signal:") ? "Record it" : a.startsWith("letter:") ? "Draft it" : a.startsWith("qa:") ? "Open the QA gate" : a.startsWith("send:") ? "Send it"
-    : a === "eligibility" ? "Run the review" : a === "summary" ? "Open the Dispute Summary" : a === "summary_verify" ? "Check the Dispute Summary"
+    : a === "eligibility" ? "Run the review" : a === "summary" ? "Open the Dispute Summary" : a === "summary_info" ? "Record the case information" : a === "summary_verify" ? "Check the Dispute Summary"
     : a.startsWith("checklist:") ? "Open the checklist" : a === "estimate" ? "Open the cost estimate" : a === "aor_confirm" ? "Give the ruling"
     : a === "invoice" ? "Create the invoice" : a === "settle" ? "Open Financials" : a === "outcome" ? "Record it"
     : a === "report:save" ? "Open the decision report" : a.startsWith("report:") ? "Generate it" : "Open");
@@ -1275,7 +1300,7 @@ const Views = (() => {
     }
     if (a.startsWith("qa:") || a.startsWith("send:")) { location.hash = "#/qa"; return; }
     if (a === "eligibility" || a === "aor_confirm") return open("#p-elig-details");
-    if (a === "summary" || a === "summary_verify") return open("#p-summary-details");
+    if (a === "summary" || a === "summary_info" || a === "summary_verify") return open("#p-summary-details");
     if (a.startsWith("checklist:")) return open("#case-checklist"); // client feedback 2026-12-19: the Eligibility checklist
     if (a === "estimate") return open("#p-estimate-details");
     if (a === "invoice") {
@@ -2793,6 +2818,7 @@ const Views = (() => {
     estimate_by_coder: ["Cost estimate by the Coder", "The Coder is told when an estimate is requested, confirms it, prepares and drafts it, and gets revisions back."],
     nurse_finalizes: ["Nurse finalizes medical decisions", "After a medical review, the Nurse Reviewer's approval finalizes the decision letter for QA (no Attorney step)."],
     summary_after_estimate: ["Dispute Summary after the estimate", "The cost-estimate question comes first; without an estimate the case goes straight to the Dispute Summary."],
+    summary_at_review: ["Dispute Summary at the review (step 12)", "With “Coder only when needed”: the Admin records the case information and the review needed early; the Coder writes the Dispute Summary at the review, and the case can’t go further without it."],
     letters_as_links: ["Letters as sign-in links", "Stage letters to parties with a portal account are sent as a sign-in link to the letter instead of its text. Parties without an account still get the letter."],
   };
 
@@ -2802,7 +2828,7 @@ const Views = (() => {
     const flags = p.features || {};
     const tenant = Api.getTenant();
     const DEFAULT_OFF = { onboarding_required: true, deid_hold_mail: true, override_approval: true, checklist_required: true, coder_when_needed: true,
-      estimate_by_coder: true, nurse_finalizes: true, summary_after_estimate: true, letters_as_links: true }; // features.go featureDefaultOff
+      estimate_by_coder: true, nurse_finalizes: true, summary_after_estimate: true, summary_at_review: true, letters_as_links: true }; // features.go featureDefaultOff
     const row = (k, label, desc) => {
       const on = DEFAULT_OFF[k] ? flags[k] === true : flags[k] !== false;
       return `<tr><td><b>${esc(label)}</b>${desc ? `<br><span class="muted">${esc(desc)}</span>` : ""}<br><span class="muted mono" style="font-size:11px">${esc(k)}</span></td>
@@ -3117,7 +3143,7 @@ const Views = (() => {
           Object.entries(stages).sort((x, y) => stageRank(x[0]) - stageRank(y[0])).map(([stage, items]) =>
             `<h4>${esc(stage.charAt(0) + stage.slice(1).toLowerCase().replace(/_/g, " "))}</h4><ul class="checklist">` + items.map((i) =>
               `<li>${i.done ? "✅" : (mayTick(i) ? `<button class="mini" onclick="Views.check('${i.id}')">Done</button>` : "⬜")}
-                ${esc(i.item)}${i.owner ? ` <span class="chip">${esc(i.owner)}</span>` : ""}${i.done_by ? ` <span class="muted">(${esc(i.done_by)})</span>` : ""}</li>`).join("") + `</ul>`).join("") + `</details>`;
+                ${esc(i.item)}${i.owner ? ` <span class="chip">${esc(i.owner)}</span>` : ""}${i.done_by ? ` <span class="muted">(${esc(i.done_by_name || i.done_by)})</span>` : ""}</li>`).join("") + `</ul>`).join("") + `</details>`;
       }
 
       // ---- Billing: money on this dispute and the time spent on it ----
@@ -6447,7 +6473,7 @@ const Views = (() => {
         `<h4 style="margin:10px 0 4px">${esc(stage)}</h4><ul class="checklist">` + its.map((i) =>
           `<li>${i.done ? "✅" : canCheck
             ? `<button class="mini" onclick="Views.asstCheck('${caseId}','${i.id}',this)">check</button>` : "⬜"}
-            ${esc(i.item)}${i.required ? " *" : ""}${i.done_by ? ` <span class="muted">(${esc(i.done_by)})</span>` : ""}</li>`).join("") +
+            ${esc(i.item)}${i.required ? " *" : ""}${i.done_by ? ` <span class="muted">(${esc(i.done_by_name || i.done_by)})</span>` : ""}</li>`).join("") +
         `</ul>`).join("") + `</div>`;
   }
 
@@ -13596,5 +13622,5 @@ ${canAct ? `<p class="muted" style="margin-top:6px">To act on a TPA's behalf, as
     }, "…");
   }
 
-  return { suggestEstimate, verifyDisputeSummaryFn, openEligReview, invParty, asstActRun, asstActCancel, claimMarkFn, claimDetail, claimDetailAll, savePacketForm, npiReviewDecideFn, claim, assignToMe, exclusionDecideFn, dashboard, cases, caseDetail, newDispute, sortCases, voice, reports, showAnalysis, retryAnalysis, check, assign, unassign, unassignHelper, letter, saveCurrentView, escalate, relate, feeTransfer, peek, askGraph, rptSlaFilter, voiceIntakeFilter, voiceLogFilter, settleInvoice, qaQueue, qaReview, qaDecide, intake, intakeFilter, intakeFiledWithFilter, newIntake, advanceIntake, deliverables, submitDeliverable, requestDeliverable, finance, payInvoice, moveDoc, downloadDoc, downloadZip, rulesAdmin, rulesAuditFilter, ruleEdit, ruleDelete, rulesSave, bindRulesAdmin, uploadCheck, clearCheck, requestRescan, copilotBrief, copilotDraftQA, copilotPropose, copilotDecideBatch, assistant, assistantChip, mountAssistantFab, handleAssistantMessage, asstQaDecide, asstShareAdd, asstShareRemove, assistantTool, asstRequestUpload, asstCheck, asstSendMail, asstClearCheck, corrTemplateBody, timeAdd, inbox, inboxOpen, inboxAttachment, inboxCompose, inboxSend, inboxFilesPicked, inboxOutlookConnect, inboxOutlookSync, inboxOutlookDisconnect, inboxFolder, inboxFilter, inboxMore, myTimesheet, myTimeRange, myTimeListBox, myTimeAdd, myTimeEditStart, myTimeSave, myTimeDel, timeReport, templatesPage, tplShowTab, tplEdit, tplSlug, tplInsert, tplSave, tplDelete, tplPreview, tplHistory, tplUsageDefault, tplUsageAdd, tplUsageRemove, corrTemplatesFor, timeReportRun, timeReportPreset, timeReportDates, timeReportReset, timeReportPick, timeReportTab, timeReportSend, timeReportCsv, timeRateSet, asstTimeAdd, bulkIntakeFile, bulkIntakeSubmit, createTenantFlow, renameTenantFlow, createFederalAdminFlow, addTenantStaffFlow, teamAdmin, autoAssignToggle, autoAssignRotation, autoAssignRole, autoAssignBacklog, staffFilter, staffOpen, setStaffEnabled, deleteStaffMember, auditLog, opsDashboard, billingInvoices, billingGen, billingActFn, billingDetail, billingExportFn, billingPayForm, billingPayRun, billingFilter: (f) => billingList({ status: f.status.value, start: f.start.value, end: f.end.value }), arapView, arapRecord, arapSettle, arapVoid, arapApFilter, arapArFilter, arapNacha, arapNachaFile, reconView, reconImportRun, reconFetchRun, reconMatchRun, reconOpen, reconResolveFn, reconBatchFilter, flReportFn, checksView, checksFilter: (st) => checksBox(st), checkUploadFn, checkOpen, checkClearFn, checkMatchFn, tpaView, tpaClaimFn, tpaUnlinkFn, tpaInviteCodeFn, tpaAddClientFn, tpaTeamAddFn, tpaTeamRoleFn, tpaTeamRemoveFn, tpaGroupAddFn, tpaGroupRenameFn, tpaGroupStatusFn, tpaClientGroupFn, tpaClientStatusFn, tpaFileFn, tpaDashBox, tpaProvClick, tpaCasesFilter, tpaEditDisputeFn, tpaAdminStatusFn, tpaBulkFile, tpaBulkSubmit, tpaBatchesBox, tpaBatchDetail, mailLog, mailLogFilter, mailLogBody, mailFileToCase, mailRejectHeld, orgSendersBox, orgSenderAdd, orgSenderRemove, caseSenderAdd, caseSenderRemove, caseReplyCodeRotate, programSendersBox, programSenderAdd, programSenderRemove, mailLogAttachment, companyOutlookConnect, companyOutlookSync, companyOutlookDisconnect, copyText, mailSetup, systemMailSave, saveReviewNote, saveDisputeSummary, saveCostEstimate, setOpenedDateFn, confirmAor, eligChecklist, wfAct, wfAnytime, fwaAct, saveContractDates, myTimePromptFill, saveCaseInfo, saveMailRecipients, qaSendFn, flAdhocFn, era835Fn, correctField, correctCheck, paymentsView, payTabFn, payHistoryFilter, railRoutingCheck, railAccountAddFn, railAccountDelFn, railDownload, railAchDebitFn, railWireFn, railIclFn, railMetro2Fn, railReturnsFn, railFileDetailFn, railScreenFn, screenListFn, screenMore, railAttachAuthFn, offerForm, determinationForm, caseOffers, queueView, pmQueueView, partyCases, partyCaseDetail, partyInviteForm, batchableModal, insightsView, featuresAdmin, billingFilter: (f) => billingList(f.status.value), tpaLetterUploadFn, tpaLetterGetFn, tpaLetterRemoveFn, tpaFilingOpen, tpaFilingEdit, tpaFilingCancel, tpaFilingSave, tpaFilingWithdraw, caseChangeDecideFn, draftDiscard, draftNewFn, draftOpenFn, draftsTabOpen, draftsTabNew, draftsTabDiscard, docReqFilterFn, tpaPickToggle, tpaPickGroup, tpaPickClear, tpaPickPay, tpaFilePacketClient, disputeDocAddFn, tpaOnboardingBox, tpaClientSelect, tpaFinanceExport, tpaTeamClientFn, moreDocsAdd, docReqPermissionFn, claimsCsvUpload, claimsCsvTemplate, tpaClientAddOpen, tpaGroupAddOpen, tpaClientFilter, tpaClientToggle, tpaFileFor, tpaFileDocsStart, tpaFileDocsUse, tpaFileDocsReset, tpaImportFn, tpaProfileForm, tpaPaymentForm, tpaPackageStart, tpaPackageBox, tpaSlotUpload, tpaSlotRemove, tpaMergedFn, tpaZipFn, hpView, hpBoot, hpClaimFn, hpAddPartyFn, hpOnboardingBox, hpImportFn, hpProfileForm, hpPaymentForm, hpPackageStart, hpPackageBox, hpSlotUpload, hpMergedFn, hpZipFn, hpFileFn, hpAdminBox, hpAdminStatusFn, railShowGenerated, hpUnlinkFn, onbReviewOpen, onbReviewDecide, filingPackagesFilter, tpaBulkDisputesFn, tpaBdBatchesBox, tpaBdReport, tpaTab, tpaPkgClose, tpaBdPay, tpaFeesPay, tpaBdTemplate, tpaBdSample, respondOpen, respondDocOpen, respondUploadFn, respondSubmitFn, respondOptOutFn, hpTab, tpaBdToggle, tpaBdItem, orgAuditBox, payDisputeFn, payClientFn, hpFeesPay, tpaMethodAdd, tpaMethodRemove, tpaProvToggle, orgAuditPage, docReqNew, docReqClose, docReqPage, orgDocReqBox, docReqUploadFn, docReqSubmitFn, rebrandTenantFlow, finChecksFilter, resolveUnappliedFn, tpaPayFilter, respondFilterFor, myActivityPage, auditMineToggle, orgGo, orgDocsDownload, sentRecordOpen, sentDocGetFn, docReqExtensionFn, previewDoc, previewCaseDoc, previewSentDoc, corrPreviewFn, mailTrackerFilter, qaDraftQualityBox, filePrefillFn, corrFillRecipientsFn: corrFillRecipients, intakeStepGo, productivity, productivityDetail, attentionGo, docReview, docAck, saveRespondent, openFilingPacket, finalOrderCopyRequested, archiveCaseFn, tpaStaffLetterAddFn, tpaStaffLetterGetFn, tpaStaffLetterRemoveFn, invSplit, tpaWithdrawFn, reviewerAddFn, reviewerRemoveFn, appealsView, appealDetail, appealFilter, appealCreateFn, appealTransitionFn, appealAssignFn, appealLinkFn };
+  return { suggestEstimate, verifyDisputeSummaryFn, saveSummaryText, openEligReview, invParty, asstActRun, asstActCancel, claimMarkFn, claimDetail, claimDetailAll, savePacketForm, npiReviewDecideFn, claim, assignToMe, exclusionDecideFn, dashboard, cases, caseDetail, newDispute, sortCases, voice, reports, showAnalysis, retryAnalysis, check, assign, unassign, unassignHelper, letter, saveCurrentView, escalate, relate, feeTransfer, peek, askGraph, rptSlaFilter, voiceIntakeFilter, voiceLogFilter, settleInvoice, qaQueue, qaReview, qaDecide, intake, intakeFilter, intakeFiledWithFilter, newIntake, advanceIntake, deliverables, submitDeliverable, requestDeliverable, finance, payInvoice, moveDoc, downloadDoc, downloadZip, rulesAdmin, rulesAuditFilter, ruleEdit, ruleDelete, rulesSave, bindRulesAdmin, uploadCheck, clearCheck, requestRescan, copilotBrief, copilotDraftQA, copilotPropose, copilotDecideBatch, assistant, assistantChip, mountAssistantFab, handleAssistantMessage, asstQaDecide, asstShareAdd, asstShareRemove, assistantTool, asstRequestUpload, asstCheck, asstSendMail, asstClearCheck, corrTemplateBody, timeAdd, inbox, inboxOpen, inboxAttachment, inboxCompose, inboxSend, inboxFilesPicked, inboxOutlookConnect, inboxOutlookSync, inboxOutlookDisconnect, inboxFolder, inboxFilter, inboxMore, myTimesheet, myTimeRange, myTimeListBox, myTimeAdd, myTimeEditStart, myTimeSave, myTimeDel, timeReport, templatesPage, tplShowTab, tplEdit, tplSlug, tplInsert, tplSave, tplDelete, tplPreview, tplHistory, tplUsageDefault, tplUsageAdd, tplUsageRemove, corrTemplatesFor, timeReportRun, timeReportPreset, timeReportDates, timeReportReset, timeReportPick, timeReportTab, timeReportSend, timeReportCsv, timeRateSet, asstTimeAdd, bulkIntakeFile, bulkIntakeSubmit, createTenantFlow, renameTenantFlow, createFederalAdminFlow, addTenantStaffFlow, teamAdmin, autoAssignToggle, autoAssignRotation, autoAssignRole, autoAssignBacklog, staffFilter, staffOpen, setStaffEnabled, deleteStaffMember, auditLog, opsDashboard, billingInvoices, billingGen, billingActFn, billingDetail, billingExportFn, billingPayForm, billingPayRun, billingFilter: (f) => billingList({ status: f.status.value, start: f.start.value, end: f.end.value }), arapView, arapRecord, arapSettle, arapVoid, arapApFilter, arapArFilter, arapNacha, arapNachaFile, reconView, reconImportRun, reconFetchRun, reconMatchRun, reconOpen, reconResolveFn, reconBatchFilter, flReportFn, checksView, checksFilter: (st) => checksBox(st), checkUploadFn, checkOpen, checkClearFn, checkMatchFn, tpaView, tpaClaimFn, tpaUnlinkFn, tpaInviteCodeFn, tpaAddClientFn, tpaTeamAddFn, tpaTeamRoleFn, tpaTeamRemoveFn, tpaGroupAddFn, tpaGroupRenameFn, tpaGroupStatusFn, tpaClientGroupFn, tpaClientStatusFn, tpaFileFn, tpaDashBox, tpaProvClick, tpaCasesFilter, tpaEditDisputeFn, tpaAdminStatusFn, tpaBulkFile, tpaBulkSubmit, tpaBatchesBox, tpaBatchDetail, mailLog, mailLogFilter, mailLogBody, mailFileToCase, mailRejectHeld, orgSendersBox, orgSenderAdd, orgSenderRemove, caseSenderAdd, caseSenderRemove, caseReplyCodeRotate, programSendersBox, programSenderAdd, programSenderRemove, mailLogAttachment, companyOutlookConnect, companyOutlookSync, companyOutlookDisconnect, copyText, mailSetup, systemMailSave, saveReviewNote, saveDisputeSummary, saveCostEstimate, setOpenedDateFn, confirmAor, eligChecklist, wfAct, wfAnytime, fwaAct, saveContractDates, myTimePromptFill, saveCaseInfo, saveMailRecipients, qaSendFn, flAdhocFn, era835Fn, correctField, correctCheck, paymentsView, payTabFn, payHistoryFilter, railRoutingCheck, railAccountAddFn, railAccountDelFn, railDownload, railAchDebitFn, railWireFn, railIclFn, railMetro2Fn, railReturnsFn, railFileDetailFn, railScreenFn, screenListFn, screenMore, railAttachAuthFn, offerForm, determinationForm, caseOffers, queueView, pmQueueView, partyCases, partyCaseDetail, partyInviteForm, batchableModal, insightsView, featuresAdmin, billingFilter: (f) => billingList(f.status.value), tpaLetterUploadFn, tpaLetterGetFn, tpaLetterRemoveFn, tpaFilingOpen, tpaFilingEdit, tpaFilingCancel, tpaFilingSave, tpaFilingWithdraw, caseChangeDecideFn, draftDiscard, draftNewFn, draftOpenFn, draftsTabOpen, draftsTabNew, draftsTabDiscard, docReqFilterFn, tpaPickToggle, tpaPickGroup, tpaPickClear, tpaPickPay, tpaFilePacketClient, disputeDocAddFn, tpaOnboardingBox, tpaClientSelect, tpaFinanceExport, tpaTeamClientFn, moreDocsAdd, docReqPermissionFn, claimsCsvUpload, claimsCsvTemplate, tpaClientAddOpen, tpaGroupAddOpen, tpaClientFilter, tpaClientToggle, tpaFileFor, tpaFileDocsStart, tpaFileDocsUse, tpaFileDocsReset, tpaImportFn, tpaProfileForm, tpaPaymentForm, tpaPackageStart, tpaPackageBox, tpaSlotUpload, tpaSlotRemove, tpaMergedFn, tpaZipFn, hpView, hpBoot, hpClaimFn, hpAddPartyFn, hpOnboardingBox, hpImportFn, hpProfileForm, hpPaymentForm, hpPackageStart, hpPackageBox, hpSlotUpload, hpMergedFn, hpZipFn, hpFileFn, hpAdminBox, hpAdminStatusFn, railShowGenerated, hpUnlinkFn, onbReviewOpen, onbReviewDecide, filingPackagesFilter, tpaBulkDisputesFn, tpaBdBatchesBox, tpaBdReport, tpaTab, tpaPkgClose, tpaBdPay, tpaFeesPay, tpaBdTemplate, tpaBdSample, respondOpen, respondDocOpen, respondUploadFn, respondSubmitFn, respondOptOutFn, hpTab, tpaBdToggle, tpaBdItem, orgAuditBox, payDisputeFn, payClientFn, hpFeesPay, tpaMethodAdd, tpaMethodRemove, tpaProvToggle, orgAuditPage, docReqNew, docReqClose, docReqPage, orgDocReqBox, docReqUploadFn, docReqSubmitFn, rebrandTenantFlow, finChecksFilter, resolveUnappliedFn, tpaPayFilter, respondFilterFor, myActivityPage, auditMineToggle, orgGo, orgDocsDownload, sentRecordOpen, sentDocGetFn, docReqExtensionFn, previewDoc, previewCaseDoc, previewSentDoc, corrPreviewFn, mailTrackerFilter, qaDraftQualityBox, filePrefillFn, corrFillRecipientsFn: corrFillRecipients, intakeStepGo, productivity, productivityDetail, attentionGo, docReview, docAck, saveRespondent, openFilingPacket, finalOrderCopyRequested, archiveCaseFn, tpaStaffLetterAddFn, tpaStaffLetterGetFn, tpaStaffLetterRemoveFn, invSplit, tpaWithdrawFn, reviewerAddFn, reviewerRemoveFn, appealsView, appealDetail, appealFilter, appealCreateFn, appealTransitionFn, appealAssignFn, appealLinkFn };
 })();

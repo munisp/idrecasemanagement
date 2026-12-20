@@ -16,6 +16,8 @@ const Letters = (() => {
 
   const OUTCOMES = [["", "choose…"], ["OVERTURNED", "Overturned — the award goes to the provider"],
     ["PARTIALLY_OVERTURNED", "Partially overturned"], ["UPHELD", "Upheld — the denial stands"]];
+  // The reviewer form's names for an outcome, where they differ from the report's.
+  const outcomeLabel = (v) => OUTCOMES.find((o) => o[0] === v)?.[1] || String(v || "").replace(/_/g, " ").toLowerCase().replace(/^./, (x) => x.toUpperCase());
 
   // [key, label, who writes it, hint, kind]
   const CLAIM_SECTIONS = [
@@ -110,7 +112,7 @@ const Letters = (() => {
     const by = (k) => (authors[k] ? `<span class="muted"> — last edited by ${esc(authors[k])}</span>` : "");
     const outcome = r.outcome || "";
     const rec = data.recommendation;
-    const recLine = rec ? `<p class="dr-rec"><b>Recommended by the ${esc(rec.role || "reviewer")}</b> (${esc(rec.by || "")}): ${esc(OUTCOMES.find((o) => o[0] === rec.outcome)?.[1] || rec.outcome)}
+    const recLine = rec ? `<p class="dr-rec"><b>Recommended by the ${esc(rec.role || "reviewer")}</b> (${esc(rec.by || "")}): ${esc(outcomeLabel(rec.outcome))}
       — ${rec.report_type === "IRO" ? "medical-necessity letter" : "claim dispute letter"}.${r.outcome && r.outcome !== rec.outcome ? ` <span class="muted">The report now says otherwise.</span>` : " Confirm or change it below."}</p>` : "";
     const startOutcome = !r.outcome && c.outcome ? `<p class="muted">The recorded case outcome (“${esc(c.case_outcome)}”) suggests <b>${esc(OUTCOMES.find((o) => o[0] === c.outcome)?.[1] || c.outcome)}</b>.</p>` : "";
     const aw = r.awarded_cents ?? null, paid = r.already_paid_cents ?? null;
@@ -370,6 +372,7 @@ const Letters = (() => {
     return `<details class="card" id="fe-card"><summary><b>Fee estimate at filing</b> <span class="muted" id="fe-state">— loading…</span></summary>
       <div id="fe-body"><p class="muted">Loading…</p></div></details>`;
   }
+  const FE_REVIEW = [["coding", "Coding review only"], ["medical", "Medical review only"], ["both", "Coding and medical review"]];
   const feMoney = (c) => (c ? (c / 100).toFixed(2) : "");
   const feCents = (v) => { v = String(v || "").replace(/[$,\s]/g, ""); if (!v) return 0; const n = Number(v); return Number.isFinite(n) ? Math.round(n * 100) : NaN; };
   function feTierRow(t = {}) {
@@ -400,6 +403,10 @@ const Letters = (() => {
             ${d.can_edit ? `<button type="button" class="mini" onclick="Letters.feAddTier(this)">Add a band</button>` : ""}
             <p class="muted">Leave “up to” blank on the last band to cover every larger amount; otherwise disputes above it get no estimate.</p></div>
         </fieldset>
+        <fieldset class="ls-group"><legend>Suggested cost estimate by review type</legend>
+          <p class="muted">On a case, the suggestion uses the fee for the review the Dispute Summary asks for. Left blank, it is worked out as above.</p>
+          ${FE_REVIEW.map(([k, l]) => `<label>${l} ($)<input name="rt_${k}" inputmode="decimal" value="${feMoney((c.review_type_cents || {})[k])}"${ro} /></label>`).join("")}
+        </fieldset>
         <fieldset class="ls-group"><legend>Limits and wording</legend>
           <label>Minimum ($, optional)<input name="min" inputmode="decimal" value="${feMoney(c.min_cents)}"${ro} /></label>
           <label>Maximum ($, optional)<input name="max" inputmode="decimal" value="${feMoney(c.max_cents)}"${ro} /></label>
@@ -420,7 +427,8 @@ const Letters = (() => {
     const cents = (name, label) => { const v = feCents(form.elements[name].value); if (Number.isNaN(v)) { bad.push(`${label}: enter an amount like 450.00`); return 0; } return v; };
     const body = { enabled: form.enabled.checked, method: (form.querySelector('[name="method"]:checked') || {}).value || "",
       flat_cents: cents("flat", "Flat fee"), per_claim_cents: cents("per_claim", "Fee per claim"),
-      min_cents: cents("min", "Minimum"), max_cents: cents("max", "Maximum"), note: form.note.value.trim(), tiers: [] };
+      min_cents: cents("min", "Minimum"), max_cents: cents("max", "Maximum"), note: form.note.value.trim(), tiers: [],
+      review_type_cents: Object.fromEntries(FE_REVIEW.map(([k, l]) => [k, cents(`rt_${k}`, l)]).filter(([, v]) => v)) };
     form.querySelectorAll("tr.fe-tier").forEach((tr, i) => {
       const up = feCents(tr.querySelector('[name="up_to"]').value), fee = feCents(tr.querySelector('[name="fee"]').value);
       if (Number.isNaN(up) || Number.isNaN(fee)) { bad.push(`Band ${i + 1}: enter amounts like 5000.00`); return; }
