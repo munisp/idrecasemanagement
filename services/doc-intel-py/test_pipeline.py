@@ -510,6 +510,18 @@ def test_vlm_rejection_with_image_is_rechecked_text_only(monkeypatch):
     assert ctx["extracted"]["billed_amount_usd"] == 1850.0
 
 
+def test_long_document_logs_its_progress(monkeypatch, capsys):
+    _stub_openai(monkeypatch)
+    pl._MODEL_CACHE.clear()
+    monkeypatch.setattr(pl, "_vlm_call", lambda *a, **k: {"_in_domain": True})
+    cfg = {"endpoint": "http://x/v1", "model": "m", "chunk_chars": 10}
+    pl.stage_vlm_extract(_long_ctx(monkeypatch, n_chunks=12), cfg, _SCHEMAS)
+    out = capsys.readouterr().out
+    assert "12 sections to read" in out and "section 11 of 12" in out
+    pl.stage_vlm_extract(_long_ctx(monkeypatch, n_chunks=1), cfg, _SCHEMAS)
+    assert "doc-intel reading" not in capsys.readouterr().out
+
+
 def test_index_body_dates_are_iso_or_omitted():
     body = pl._index_safe_extracted(
         {"determination_date": "06/15/2026", "service_date": "sometime", "claim_number": "C-1"},
