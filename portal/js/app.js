@@ -592,6 +592,7 @@
     [/^#\/my-activity$/, Views.myActivityPage],
     [/^#\/document-requests$/, Views.docReqPage],
     [/^#\/api-keys$/, ApiKeysViews.page],
+    [/^#\/shared\/([0-9a-f]{48})$/, ShareViews.page],
     [/^#\/api-reference$/, ApiKeysViews.reference],
   ];
 
@@ -612,6 +613,8 @@
     if (page === "checks") return finPages.has("finance");
     // Pages reached from another page rather than from the menu.
     if (page === "search") return menu.has("cases");
+    // A document shared by secure link: the server decides who may open it.
+    if (page === "shared") return true;
     // Your own actions: always yours to see (bookmarks of the old "My activity").
     if (page === "my-activity") return true;
     // The Coder drafts the cost estimate email and sends it once QA approves it:

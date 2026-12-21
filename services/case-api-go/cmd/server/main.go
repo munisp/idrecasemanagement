@@ -1087,7 +1087,15 @@ func main() {
 		r.Get("/company-outlook/connect", s.companyOutlookConnect)
 		r.Post("/company-outlook/sync", s.companyOutlookSync)
 		r.Delete("/company-outlook", s.companyOutlookDisconnect) // tenant-wide mail journal (IN+OUT, incl. pre-case and unmatched)
-		r.Post("/cases/{caseId}/share-links", s.createShareLink) // tokenized upload/download (G9)
+		r.Post("/cases/{caseId}/share-links", s.createShareLink) // tokenized upload/download (G9); access, rights, expiry, watermark
+		r.Get("/cases/{caseId}/share-links", s.listShareLinks)
+		r.Patch("/cases/{caseId}/share-links/{linkId}", s.updateShareLink)        // change the expiry
+		r.Post("/cases/{caseId}/share-links/{linkId}/revoke", s.revokeShareLink)  // turn a link off now
+		r.Get("/cases/{caseId}/share-links/{linkId}/visits", s.listShareVisits)   // who opened it
+		r.Get("/cases/{caseId}/share-orgs", s.getCaseShareOrgs)                   // the TPAs / health plans a link can name
+		r.Get("/shared/{token}", s.sharedInfo)                                     // a restricted link, opened signed in
+		r.Get("/shared/{token}/view", s.sharedView)
+		r.Get("/shared/{token}/download", s.sharedDownload)
 
 		// Double-blind offers (45 CFR 149.520(b)) + specialty review queues +
 		// authenticated party workspace.
@@ -1214,6 +1222,9 @@ func main() {
 	r.Patch("/api/share/{token}/uploads/{uploadId}", s.shareUploadChunk) // next chunk
 	r.Post("/api/share/{token}/uploads/{uploadId}/complete", s.shareCompleteUpload)
 	r.Get("/api/share/{token}/download", s.shareDownload) // Range/resume supported
+	r.Get("/api/share/{token}/view", s.shareView)         // shown in the browser, no use spent
+	r.Post("/api/share/{token}/identify", s.shareIdentify) // identified links: name + e-mail first
+	r.Get("/api/share/help", s.shareHelp)                  // how to open a shared document
 
 	// Vault reveal-check oracle (no OIDC; X-Internal-Auth == VAULT_INTERNAL_TOKEN
 	// is the auth). The vault calls this before decrypting any offer — reveals
