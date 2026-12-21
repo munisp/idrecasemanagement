@@ -28,8 +28,10 @@ SRC, OUT = os.path.join(HERE, "office_src"), os.path.join(HERE, "assets", "offic
 PROVIDER_LETTER = [
     ("ATTN: [Provider Contact Name]", "{provider_attn}"),
     ("[ATTN: Provider Contact Name]", "{provider_attn}"),
+    ("[ATTN:Provider Contact Name]", "{provider_attn}"),
     ("[Provider Contact Business Name]", "{provider_business}"),
     ("[Provider Contact Busines", "{provider_business}"),
+    ("[Provider Contact Bu", "{provider_business}"),  # cut short in the office's Dec 2026 acceptance letter
     ("Dear [Provider Contact Full Name]:", "Dear {provider_salutation}:"),
     ("Dear [Provider Contact Name]:", "Dear {provider_salutation}:"),
     ("[Provider Contact Name]", "{provider_contact}"),
@@ -86,26 +88,33 @@ SPECS: dict[str, list] = {
                    "Or other reason for dismissal]", "{dismissal_reasons}")] + PROVIDER_LETTER,
     "withdrawal": [("your email dated Month Day, Year", "your email dated {withdrawal_request_date}")] + PROVIDER_LETTER,
     "partial_acceptance": [
-        ("Capitol Bridge Case No.: ", "Capitol Bridge Case No.: {case_number}"),
+        # Office letter of Dec 2026: the accepted and the ineligible claims are named separately.
+        ("Claim(s) [Claim numbers Accepted] have been accepted for review.", "Claim(s) {accepted_claims} have been accepted for review."),
+        ("Claim [Claims numbers Denied] is not eligible for review because it is not within 12-month timeframe",
+         "Claim {ineligible_claims} {partial_ineligible_reason}"),
+        ("Claim number(s) [Claims numbers Accepted]", "Claim number(s) {accepted_claims}"),
+        # The letter before it (Oct 2026), kept so an older copy still converts.
         ("Claim [Insert Claim Number(s)] have been accepted for review.", "Claim {accepted_claims} have been accepted for review."),
         ("Claim [Insert Claim Number(s)] [insert reason the dispute is ineligible]", "Claim {ineligible_claims} {partial_ineligible_reason}"),
         ("Claim numbers [Insert Claim Number(s)]", "Claim numbers {accepted_claims}"),
     ] + PROVIDER_LETTER,
     # The office's opt-out letter is a filled-in one: its sample case is what becomes the fields.
     "plan_optout": [
-        ("October 15, 2026", "{today}"),
-        ("ATTN: Kathy J. Tayon", "{provider_attn}"),
-        ("Provider: Roberson Allergy & Asthma, Inc.", "Provider: {provider_name}"),
-        ("Roberson Allergy & Asthma, Inc.", "{provider_business}"),
-        ("1203 Barons Way", "{provider_address1}"),
-        ("Deland, FL 32724", "{provider_city_state_zip}"),
-        ("Kathy.tayon@tayonlaw.com", "{provider_email}"),
-        ("Health Plan: Sunshine Heatlh", "Health Plan: {plan_name}"),
-        ("Date(s) of Service: Multiple (62)", "Date(s) of Service: {dates_of_service}"),
-        ("Member Name(s): Multiple (62)", "Member Name(s): {member_names}"),
-        ("Capitol Bridge Case No.: FL26-348", "Capitol Bridge Case No.: {case_number}"),
-        ("Dear Kathy J. Tayon:", "Dear {provider_salutation}:"),
-        ("Sunshine Health", "{plan_name}"),
+        # Its Dec 2026 sample case (CEP America / Ambetter) is what becomes the fields.
+        ("ATTN: Emily Woodard", "{provider_attn}"),
+        ("Provider: CEP AMERICA, LLC", "Provider: {provider_name}"),
+        ("CEP AMERICA LLC", "{provider_business}"),
+        # Its address lines start with spaces (no indent in the other letters): they go with the sample.
+        ("       1601 Cummins Drive Ste. D", "{provider_address1}"),
+        ("       Modesto, CA 95358", "{provider_city_state_zip}"),
+        ("       viprovider_fl@idrnsa.com", "{provider_email}"),
+        ("Health Plan: Ambetter", "Health Plan: {plan_name}"),
+        ("Date(s) of Service: 9/28/2025", "Date(s) of Service: {dates_of_service}"),
+        ("Member Name(s): ", "Member Name(s): {member_names}"),
+        ("Capitol Bridge Case No.: FL26B-286", "Capitol Bridge Case No.: {case_number}"),
+        ("Dear Emily Woodard:", "Dear {provider_salutation}:"),
+        ("Ambetter", "{plan_name}"),  # the body ("Ambetter has informed") and the cc
+        ("Month Day, Year", "{today}"),
     ],
     "plan_notification": [
         ("Capitol Bridge Case No. [insert case #]", "Capitol Bridge Case No. {case_number}"),
@@ -120,6 +129,9 @@ SPECS: dict[str, list] = {
     "cover_to_rationale": [
         ("RE: FL2X-XXX", "RE: {case_number}"),
         ("Month Day, Year", "{today}"),
+        # The Dec 2026 cover puts "ATTN:" after the name: it reads as "ATTN: <name>".
+        ("[Provider Contact Name] ATTN:", "ATTN: {provider_contact}"),
+        ("[Plan Contact Name] ATTN:", "ATTN: {plan_contact}"),
         ("[Provider Contact Name]", "{provider_contact}"),
         ("[Provider Contact Business Name]", "{provider_business}"),
         ("next", "[Address Line 1]", "{provider_address1}"),
@@ -236,6 +248,34 @@ def highlighted(doc) -> list[str]:
     return out
 
 
+# Letters whose address lines carry mixed indents in the office's file (the Dec 2026 opt-out letter: spaces, a right
+# indent that wraps a long city line): those lines take the "ATTN:" line's left indent and no right indent.
+ALIGN = {"plan_optout": ("{provider_attn}", ["{provider_business}", "{provider_address1}", "{provider_city_state_zip}",
+                                              "{provider_email}"])}
+
+
+def align_address(doc, spec) -> None:
+    if not spec:
+        return
+    anchor, lines = spec
+    pars = {"".join(dx.rtext(r) for r in dx.runs(p)).strip(): p for p in dx.paragraphs(doc)}
+    a = pars.get(anchor)
+    ind_a = a.find(qn("w:pPr")).find(qn("w:ind")) if a is not None and a.find(qn("w:pPr")) is not None else None
+    left = ind_a.get(qn("w:left")) if ind_a is not None else "0"
+    for text in lines:
+        p = pars.get(text)
+        if p is None:
+            continue
+        ppr = p.find(qn("w:pPr"))
+        if ppr is None:
+            ppr = p.makeelement(qn("w:pPr"), {})
+            p.insert(0, ppr)
+        for old in ppr.findall(qn("w:ind")):
+            ppr.remove(old)
+        ind = ppr.makeelement(qn("w:ind"), {qn("w:left"): left, qn("w:right"): "0"})
+        ppr.append(ind)
+
+
 def convert(name: str) -> list[str]:
     doc = Document(os.path.join(SRC, name + ".docx"))
     pars = list(dx.paragraphs(doc))
@@ -282,6 +322,7 @@ def convert(name: str) -> list[str]:
             dx.unhighlight(r)
     left += [t for p in pars for t in re.findall(r"\[[^\]]{2,}\]", dx.ptext(p))]
     os.makedirs(OUT, exist_ok=True)
+    align_address(doc, ALIGN.get(name))
     doc.save(os.path.join(OUT, name + ".docx"))
     return left
 

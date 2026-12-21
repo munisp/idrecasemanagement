@@ -1017,16 +1017,19 @@ def build_rfi(ctx, logo):
                                 "first (Document requests on the case)")
     to = ctx["plan"] if (rfi.get("side") or "").upper() in ("HEALTH_PLAN", "PLAN") else ctx["provider"]
     d = _stage_letter(ctx, logo, to, "Request for Additional Documentation")
-    d.para(f"{L['org_name']} ({org}) is requesting additional information to continue its review of the case noted "
-           f"above. Please provide the following:")
+    # Wording of the office's Request for Additional Information letter (Dec 2026).
+    d.para(f"After a review of the dispute documentation for case {ctx['case_number']}, it has been determined by "
+           f"{L['org_name']} ({org}) that this case requires the additional information listed below to continue our "
+           f"review. Please upload all requested documentation as soon as possible but no later than 15 days from this "
+           f"request{' (by ' + long_date(rfi['due_date']) + ')' if rfi.get('due_date') else ''}, using the secure "
+           f"upload link in the email that accompanies this letter.")
     d.bullets([str(i) for i in rfi["items"]])
     if rfi.get("message"):
         d.text_block(rfi["message"])
-    due = rfi.get("due_date")
-    d.para(f"Please upload all requested documentation within 15 calendar days of this request"
-           f"{' (by ' + long_date(due) + ')' if due else ''}, using the secure upload link in the email that "
-           f"accompanies this letter. If any of the required documentation cannot be provided, please submit an "
-           f"explanation in lieu thereof as to why it could not be provided.")
+    d.para("Please note, if any of the required documentation cannot be filed, please submit an explanation in lieu "
+           "thereof as to why such documentation could not be provided.")
+    d.para("Any inquiries regarding the status of this case or the submission of requested information should "
+           "reference the case number listed above.")
     _contact_close(d)
     return d
 
