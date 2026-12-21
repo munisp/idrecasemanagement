@@ -34,11 +34,26 @@ const caseSetPrefix = "zip:set:"
 // "/<template>-"), or the latest document whose name starts with prefix (prefix takes the case number).
 type bundlePart struct{ tpl, prefix string }
 
+// filingPart: a set part that stands for every document the filing party sent (what the "Filing party dispute
+// documentation" zip holds).
+var filingPart = bundlePart{tpl: "", prefix: "\x00filing"}
+
 // letterBundles: the templates whose download link carries a set, and what is in it.
 var letterBundles = map[string]struct {
 	label string
 	parts []bundlePart
 }{
+	// Client email 2026-12-21: the health plan's email links the Plan Notification, the FL Plan Packet (its response
+	// form), the Preliminary Review Results (acceptance, partial acceptance or ineligible letter) and the original
+	// dispute submission.
+	"plan_notification": {"Health plan notification documents %s", []bundlePart{
+		{"plan_notification_letter", ""},
+		{"fl_plan_packet", ""},
+		{"acceptance_letter", ""},
+		{"partial_acceptance_letter", ""},
+		{"ineligible_letter", ""},
+		filingPart,
+	}},
 	"final_order": {"Full Review determination documents %s", []bundlePart{
 		{"cover_letter_final_notice", "Cover Letter %s"},
 		{"final_order_rationale", "Review Rationale and Letter %s"},
@@ -71,6 +86,15 @@ func (s *server) bundleDocs(ctx context.Context, tenant, caseID, set string) []b
 	var out []bundleDoc
 	seen := map[string]bool{}
 	for _, p := range b.parts {
+		if p == filingPart {
+			for _, d := range s.filingPartyDocs(ctx, t, caseID) {
+				if !seen[d.id] {
+					seen[d.id] = true
+					out = append(out, d)
+				}
+			}
+			continue
+		}
 		prefix := ""
 		if p.prefix != "" {
 			prefix = fmt.Sprintf(p.prefix, caseNumber)
@@ -87,6 +111,28 @@ func (s *server) bundleDocs(ctx context.Context, tenant, caseID, set string) []b
 			        AND q.channel='letter' AND q.artifact=$2 ORDER BY q.created_at DESC LIMIT 1), 'APPROVED') IN ('APPROVED','SENT'))
 			ORDER BY created_at DESC LIMIT 1`, t), caseID, p.tpl, prefix, tenant).Scan(&d.id, &d.key, &d.name, &d.parts, &d.size) == nil && !seen[d.id] {
 			seen[d.id] = true
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// filingPartyDocs: the documents the filing party sent -- everything on the case but the office's own letters
+// (CORRESPONDENCE, DETERMINATION), sealed offers and internal notes; the same files writeCaseZip sends.
+func (s *server) filingPartyDocs(ctx context.Context, t, caseID string) []bundleDoc {
+	rows, err := s.db.Query(ctx, fmt.Sprintf(`
+		SELECT d.id::text, d.object_key, coalesce(d.filename, d.id::text), coalesce(d.parts::text,''), coalesce(d.size_bytes,0)
+		FROM tenant_%s.documents d WHERE d.case_id::text=$1 AND d.scan_status='CLEAN' AND NOT d.sealed
+		  AND coalesce(d.folder,'') NOT IN ('CORRESPONDENCE','DETERMINATION') AND NOT `+internalDocSQL+`
+		ORDER BY d.folder, d.created_at`, t), caseID)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []bundleDoc
+	for rows.Next() {
+		var d bundleDoc
+		if rows.Scan(&d.id, &d.key, &d.name, &d.parts, &d.size) == nil {
 			out = append(out, d)
 		}
 	}

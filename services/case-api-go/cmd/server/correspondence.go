@@ -400,13 +400,9 @@ func (s *server) draftCorrespondence(w http.ResponseWriter, r *http.Request) {
 			SELECT d.object_key FROM tenant_%s.documents d
 			WHERE d.case_id=$1 AND NOT d.sealed AND d.scan_status<>'BLOCKED' AND NOT `+internalDocSQL+`
 			ORDER BY d.created_at DESC LIMIT 1`, sanitizeTenant(tenant)), caseID).Scan(&objectKey)
-		// The plan notification carries ALL the filing party's documents,
-		// zipped ("Filing party dispute documentation FLxx-..."), not one file.
-		if tpl.Key == "plan_notification" && objectKey != "" {
-			objectKey = caseZipKey
-		}
-		// The Final Order package and the rationale copy carry their own set of documents (letterBundles),
-		// resolved when the link is used.
+		// The plan notification, the Final Order package and the rationale copy carry their own set of documents
+		// (letterBundles), resolved when the link is used: the plan's set is its notice, the response form, the
+		// preliminary review letter and the filing party's documentation.
 		if _, ok := letterBundles[tpl.Key]; ok {
 			objectKey = caseSetPrefix + tpl.Key
 		}
