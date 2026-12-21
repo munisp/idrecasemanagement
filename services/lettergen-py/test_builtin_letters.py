@@ -178,7 +178,10 @@ class StageLetters(unittest.TestCase):
             w = words(fn(c, None))
             self.assertIn("FL26-000216", w, key)
         self.assertIn("$25,000.00", words(bl.build_ineligible(c, None)))
-        self.assertIn("Medical records", words(bl.build_rfi(c, None)))
+        rfi = words(bl.build_rfi(c, None))
+        self.assertIn("Medical records", rfi)
+        for phrase in ("no later than 15 days from this request", "explanation in lieu thereof", "reference the case number"):
+            self.assertIn(phrase, rfi)  # the office's RFI wording (Dec 2026)
         self.assertIn("DEFAULT DETERMINATION RECOMMENDATION", words(bl.build_plan_notification(c, None)))
 
     def test_ineligible_needs_an_ineligible_review(self):
