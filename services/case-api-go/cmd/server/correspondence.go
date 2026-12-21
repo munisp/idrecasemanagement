@@ -1349,49 +1349,7 @@ func (s *server) listCorrespondence(w http.ResponseWriter, r *http.Request) {
 
 // ---- Share links (G9: ShareFile replacement) --------------------------------
 
-func (s *server) createShareLink(w http.ResponseWriter, r *http.Request) {
-	if p := r.Context().Value(ctxPrincipal{}).(principal); !hasAnyRole(p, "CASE_MANAGER", "PM", "QA", "CODER", "NURSE_PHYSICIAN", "ATTORNEY", "FEDERAL_ADMIN", "PLATFORM_ADMIN", serviceRole) {
-		http.Error(w, `{"error":"forbidden: requires case staff role"}`, http.StatusForbidden)
-		return
-	}
-	tenant := r.Context().Value(ctxTenant{}).(string)
-	caseID := chi.URLParam(r, "caseId")
-	var in struct {
-		Kind      string `json:"kind"` // upload|download
-		DaysTTL   int    `json:"days_ttl"`
-		MaxUses   int    `json:"max_uses"`
-		ObjectKey string `json:"object_key"` // download links: pin to one document
-	}
-	_ = json.NewDecoder(r.Body).Decode(&in)
-	if in.Kind != "upload" && in.Kind != "download" {
-		http.Error(w, `{"error":"kind must be upload or download"}`, http.StatusBadRequest)
-		return
-	}
-	if in.DaysTTL <= 0 {
-		in.DaysTTL = 7
-	}
-	in.MaxUses = shareLinkUses(in.Kind, in.MaxUses)
-	buf := make([]byte, 24)
-	_, _ = rand.Read(buf)
-	token := hex.EncodeToString(buf)
-	p := r.Context().Value(ctxPrincipal{}).(principal)
-	_, err := s.db.Exec(r.Context(), `
-		INSERT INTO public.share_links (token, tenant, case_id, kind, object_key, expires_at, max_uses, max_files, created_by)
-		VALUES ($1,$2,$3,$4, nullif($5,''), now() + make_interval(days => $6), $7, $7, $8)`,
-		token, tenant, caseID, in.Kind, in.ObjectKey, in.DaysTTL, in.MaxUses, p.Subject)
-	if err != nil {
-		http.Error(w, `{"error":"db"}`, http.StatusInternalServerError)
-		return
-	}
-	s.logActivity(r.Context(), tenant, caseID, "SHARE_LINK",
-		fmt.Sprintf("Secure %s link created (%d-day expiry) by %s", in.Kind, in.DaysTTL, p.Subject))
-	// The token is a bearer credential -- never written to the audit payload.
-	s.logAudit(r.Context(), tenant, caseID, "SHARE_LINK_CREATED", map[string]any{
-		"by": p.Subject, "kind": in.Kind, "days_ttl": in.DaysTTL, "max_uses": in.MaxUses,
-		"object_key": in.ObjectKey,
-	})
-	writeJSON(w, http.StatusOK, map[string]any{"token": token, "path": "/api/share/" + token, "kind": in.Kind})
-}
+// createShareLink lives in share_access.go (access modes, per-org rights, expiry, watermark).
 
 // autoShareLink mints a 7-day link (uploads: uploadLinkFiles files; downloads: 10 uses) for a case and returns the
 // absolute portal URL. Used by draftCorrespondence's auto-share path so the
@@ -1422,19 +1380,15 @@ func (s *server) autoShareLink(r *http.Request, tenant, caseID, kind, objectKey 
 // portal page consumes this; expiry and use-count enforced).
 func (s *server) resolveShareLink(w http.ResponseWriter, r *http.Request) {
 	token := chi.URLParam(r, "token")
-	var tenant, caseID, kind string
-	var uses, maxUses int
-	var expires time.Time
-	err := s.db.QueryRow(r.Context(), `
-		SELECT tenant, case_id, kind, uses, max_uses, expires_at FROM public.share_links WHERE token=$1`, token).
-		Scan(&tenant, &caseID, &kind, &uses, &maxUses, &expires)
-	if err != nil || time.Now().After(expires) || uses >= maxUses {
+	g, err := s.peekShare(r, token) // turned-off, expired and used-up links all answer 410
+	if err != nil {
 		http.Error(w, `{"error":"link expired or invalid"}`, http.StatusGone)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"tenant": tenant, "case_id": caseID, "kind": kind,
-		"expires_at": expires.Format(time.RFC3339), "remaining_uses": maxUses - uses,
+		"tenant": g.Tenant, "case_id": g.CaseID, "kind": g.Kind, "access": g.Access,
+		"can_view": g.CanView, "can_download": g.CanDownload, "watermark": g.Watermark,
+		"expires_at": g.ExpiresAt.Format(time.RFC3339), "remaining_uses": g.MaxUses - g.Uses,
 	})
 }
 

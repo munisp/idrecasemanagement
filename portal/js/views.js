@@ -4178,7 +4178,8 @@ const Views = (() => {
       <details class="prog-sec" data-tab="mail"><summary>Secure links &amp; plan opt-out</summary>
       <div class="actions">
         <button id="p-share-up">Create upload link</button>
-        <button id="p-share-dl">Create download link</button></div><div id="p-share-out"></div>
+        <button id="p-share-dl">Share documents…</button></div><div id="p-share-out"></div>
+      <h4 style="margin:14px 0 6px">Documents shared by link</h4><div id="p-share-list"></div>
       ${can("ATTORNEY", "FEDERAL_ADMIN", "PLATFORM_ADMIN") ? `<form id="p-optout" class="inline-form">
         <label>eligible to opt out <input type="checkbox" name="eligible" /></label>
         <input name="rationale" placeholder="rationale" required /><button>Record opt-out decision</button></form>` : ""}</details>
@@ -4669,13 +4670,16 @@ const Views = (() => {
             : "Invoice issued — its PDF is being made; when it passes QA, the email sending it to the billed party is drafted for you", { duration: 9000 }); refreshInv(); } catch (e) { UI.toast(e.message, { kind: "warn" }); }
       });
 
+      ShareViews.linksBox(id, document.getElementById("p-share-list"));
       const share = async (kind) => {
         try {
-          const r = await Api.program.shareLink(id, kind, 7);
+          const r = kind === "upload" ? await Api.program.shareLink(id, kind, 7) : await ShareViews.shareDialog(id);
+          if (!r) return;
+          if (kind !== "upload") ShareViews.linksBox(id, document.getElementById("p-share-list"));
           // apiBase is "" (same-origin), so this was rendering a bare
           // relative path -- useless to copy into a different private
           // window, which is exactly how this link is meant to be used.
-          const full = location.origin + r.path;
+          const full = r.url || location.origin + r.path;
           document.getElementById("p-share-out").innerHTML =
             `<p class="mono">share link: <a href="${esc(full)}" target="_blank">${esc(full)}</a></p>`;
           // Feed the link straight into the Correspondence draft instead of
@@ -4685,7 +4689,7 @@ const Views = (() => {
           if (sendForm) {
             const sentence = kind === "upload"
               ? `Please upload your documents using this secure link: ${full}`
-              : `You can download your filing instructions and documents here: ${full}`;
+              : `The documents for this dispute are shared with you by secure link (no attachment): ${full}`;
             sendForm.body.value = sendForm.body.value ? `${sendForm.body.value}\n\n${sentence}` : sentence;
             if (!sendForm.to.value && det.requester_email) sendForm.to.value = det.requester_email;
             document.getElementById("p-send-details").open = true;

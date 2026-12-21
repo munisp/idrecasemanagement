@@ -227,6 +227,12 @@ const Api = (() => {
   };
   return {
     setTenant, getTenant, download, fetchBlob,
+    // A restricted secure link, opened signed in (#/shared/<token>).
+    shared: {
+      info: (token) => req("GET", `${t()}/shared/${encodeURIComponent(token)}`),
+      view: (token, doc) => fetchBlob(`${t()}/shared/${encodeURIComponent(token)}/view${doc ? `?doc=${encodeURIComponent(doc)}` : ""}`),
+      download: (token, doc) => download(`${t()}/shared/${encodeURIComponent(token)}/download${doc ? `?doc=${encodeURIComponent(doc)}` : ""}`, "shared-documents"),
+    },
     // Partner API keys (api_keys.go): kind "tpa" | "hp" for an organization's own keys, "staff" for every key in the tenant.
     apiKeys: {
       list: (kind) => req("GET", `${t()}/${kind === "staff" ? "" : kind + "/"}api-keys`),
@@ -569,6 +575,13 @@ const Api = (() => {
       send: (caseId, p) => req("POST", `${t()}/cases/${caseId}/correspondence`, p),
       correspondence: (caseId) => req("GET", `${t()}/cases/${caseId}/correspondence`),
       shareLink: (caseId, kind, days) => req("POST", `${t()}/cases/${caseId}/share-links`, { kind, days_ttl: days }),
+      // Sharing with access controls (share_access.go).
+      shareCreate: (caseId, body) => req("POST", `${t()}/cases/${caseId}/share-links`, body),
+      shareLinks: (caseId) => req("GET", `${t()}/cases/${caseId}/share-links`),
+      shareRevoke: (caseId, id) => req("POST", `${t()}/cases/${caseId}/share-links/${encodeURIComponent(id)}/revoke`),
+      shareExpiry: (caseId, id, expiresAt) => req("PATCH", `${t()}/cases/${caseId}/share-links/${encodeURIComponent(id)}`, { expires_at: expiresAt }),
+      shareVisits: (caseId, id) => req("GET", `${t()}/cases/${caseId}/share-links/${encodeURIComponent(id)}/visits`),
+      shareOrgs: (caseId) => req("GET", `${t()}/cases/${caseId}/share-orgs`),
       invoices: (caseId) => req("GET", `${t()}/cases/${caseId}/invoices`),
       issueInvoice: (caseId, p) => req("POST", `${t()}/cases/${caseId}/invoices`, p),
       settleInvoice: (invId, action, ref, refundMethod) => req("POST", `${t()}/invoices/${invId}/settle`, { action, remittance_ref: ref, refund_method: refundMethod || "" }),

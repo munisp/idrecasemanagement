@@ -15,7 +15,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -29,6 +28,21 @@ type shareGrant struct {
 	Token, Tenant, CaseID, Kind, ObjectKey string
 	Uses, MaxUses                          int
 	ExpiresAt                              time.Time
+	// Sharing controls (share_access.sql): who may open it and what they may do.
+	ID, Access, Label               string
+	CanView, CanDownload, Watermark bool
+}
+
+const shareGrantCols = `token, tenant, case_id, kind, coalesce(object_key,''), uses, max_uses, expires_at,
+	id::text, access, coalesce(label,''), can_view, can_download, watermark`
+
+func scanShareGrant(row interface{ Scan(...any) error }) (*shareGrant, error) {
+	var g shareGrant
+	if err := row.Scan(&g.Token, &g.Tenant, &g.CaseID, &g.Kind, &g.ObjectKey, &g.Uses, &g.MaxUses, &g.ExpiresAt,
+		&g.ID, &g.Access, &g.Label, &g.CanView, &g.CanDownload, &g.Watermark); err != nil {
+		return nil, err
+	}
+	return &g, nil
 }
 
 // uploadLinkFiles is how many files one upload link accepts. Each file spends
@@ -54,30 +68,17 @@ func shareLinkUses(kind string, requested int) int {
 
 // consumeShare atomically validates + spends one use of a token.
 func (s *server) consumeShare(r *http.Request, token, wantKind string) (*shareGrant, error) {
-	var g shareGrant
-	err := s.db.QueryRow(r.Context(), `
+	return scanShareGrant(s.db.QueryRow(r.Context(), `
 		UPDATE public.share_links SET uses = uses + 1
-		WHERE token=$1 AND kind=$2 AND expires_at > now() AND uses < max_uses
-		RETURNING token, tenant, case_id, kind, coalesce(object_key,''), uses, max_uses, expires_at`,
-		token, wantKind).
-		Scan(&g.Token, &g.Tenant, &g.CaseID, &g.Kind, &g.ObjectKey, &g.Uses, &g.MaxUses, &g.ExpiresAt)
-	if err != nil {
-		return nil, err
-	}
-	return &g, nil
+		WHERE token=$1 AND kind=$2 AND expires_at > now() AND uses < max_uses AND revoked_at IS NULL
+		RETURNING `+shareGrantCols, token, wantKind))
 }
 
-// peekShare validates without consuming (for the landing page).
+// peekShare validates without consuming (for the landing page). Turned-off links never pass.
 func (s *server) peekShare(r *http.Request, token string) (*shareGrant, error) {
-	var g shareGrant
-	err := s.db.QueryRow(r.Context(), `
-		SELECT token, tenant, case_id, kind, coalesce(object_key,''), uses, max_uses, expires_at
-		FROM public.share_links WHERE token=$1 AND expires_at > now() AND uses < max_uses`, token).
-		Scan(&g.Token, &g.Tenant, &g.CaseID, &g.Kind, &g.ObjectKey, &g.Uses, &g.MaxUses, &g.ExpiresAt)
-	if err != nil {
-		return nil, err
-	}
-	return &g, nil
+	return scanShareGrant(s.db.QueryRow(r.Context(), `
+		SELECT `+shareGrantCols+`
+		FROM public.share_links WHERE token=$1 AND expires_at > now() AND uses < max_uses AND revoked_at IS NULL`, token))
 }
 
 // shareLanding serves the public no-login page for a token.
@@ -112,14 +113,7 @@ func (s *server) shareLanding(w http.ResponseWriter, r *http.Request) {
 			resumableJS(token, g.MaxUses-g.Uses))
 		body += shareChatSection(token)
 	} else {
-		body = fmt.Sprintf(`
-			<h1>Secure document download</h1>
-			<p class="muted">Case <b>%s</b> · link expires %s · %d of %d use(s) remaining</p>
-			<p><a class="btn" href="/api/share/%s/download">Download</a></p>
-			<p class="fine">%s Downloads are logged to the case record.</p>`,
-			escHTML(caseNumber), g.ExpiresAt.Format("Jan 2, 2006 15:04 MST"), g.MaxUses-g.Uses, g.MaxUses, escHTML(token),
-			linkWhat(g.ObjectKey, s.bundleDocs(r.Context(), g.Tenant, g.CaseID, strings.TrimPrefix(g.ObjectKey, caseSetPrefix))))
-		body += shareChatSection(token)
+		body = s.downloadLanding(r, g, caseNumber)
 	}
 	// sharePage's <title> appends "— Secure Document Exchange" itself, so
 	// the generic "Secure exchange" passed here produced a redundant
@@ -255,95 +249,54 @@ func (s *server) shareUpload(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"doc_id": docID, "bytes": len(raw)})
 }
 
-// shareDownload streams the document a download token points at.
+// shareDownload sends what a download link carries, after the link's access check
+// (share_access.go): public links as before, identified ones once a name and e-mail
+// were given, restricted ones never here -- those open in the portal after sign-in.
 func (s *server) shareDownload(w http.ResponseWriter, r *http.Request) {
 	token := chi.URLParam(r, "token")
 	if !s.shareThrottle(w, r, token) {
 		return
 	}
-	// resolve target before spending the use
 	g, err := s.peekShare(r, token)
 	if err != nil || g.Kind != "download" {
 		http.Error(w, `{"error":"link expired or invalid"}`, http.StatusGone)
 		return
 	}
-	objectKey := g.ObjectKey
-	// A bundle link: the case's documents as one zip, sealed ones excluded.
-	if objectKey == caseZipKey {
-		if _, err := s.consumeShare(r, token, "download"); err != nil {
-			http.Error(w, `{"error":"link expired or invalid"}`, http.StatusGone)
-			return
-		}
-		s.logCorrespondence(r, g.Tenant, g.CaseID, "OUT", "sharebox_download",
-			"Document bundle downloaded via secure link", "", nil, nil, "sharebox:"+token[:8])
-		s.writeCaseZip(w, r, g.Tenant, g.CaseID, false)
+	v, need := s.publicViewer(r, g)
+	if need != "" {
+		shareNeedsMore(w, need)
 		return
 	}
-	// A set: the letter's documents (letterBundles), the latest of each, as one zip.
-	if strings.HasPrefix(objectKey, caseSetPrefix) {
-		set := strings.TrimPrefix(objectKey, caseSetPrefix)
-		docs := s.bundleDocs(r.Context(), g.Tenant, g.CaseID, set)
-		if len(docs) == 0 {
-			http.Error(w, `{"error":"the documents for this link are not filed yet — contact your case coordinator"}`, http.StatusNotFound)
-			return
-		}
-		if _, err := s.consumeShare(r, token, "download"); err != nil {
-			http.Error(w, `{"error":"link expired or invalid"}`, http.StatusGone)
-			return
-		}
-		zipName := s.bundleName(r.Context(), g.Tenant, g.CaseID, set)
-		s.logCorrespondence(r, g.Tenant, g.CaseID, "OUT", "sharebox_download",
-			fmt.Sprintf("%s (%d documents) downloaded via secure link", zipName, len(docs)), "", nil, nil, "sharebox:"+token[:8])
-		s.logActivity(r.Context(), g.Tenant, g.CaseID, "SHARE_DOWNLOAD",
-			fmt.Sprintf("%s (%d documents) downloaded via secure link (use %d/%d)", zipName, len(docs), g.Uses+1, g.MaxUses))
-		s.writeDocsZip(w, r, g.Tenant, zipName, docs)
+	s.serveSharedDownload(w, r, g, v)
+}
+
+// shareView shows one of a link's documents in the browser (no use spent).
+func (s *server) shareView(w http.ResponseWriter, r *http.Request) {
+	token := chi.URLParam(r, "token")
+	if !s.shareThrottle(w, r, token) {
 		return
 	}
-	if objectKey == "" {
-		// default: newest unsealed document on the case
-		_ = s.db.QueryRow(r.Context(), fmt.Sprintf(`
-			SELECT d.object_key FROM tenant_%s.documents d
-			WHERE d.case_id=$1 AND NOT d.sealed AND NOT `+internalDocSQL+` ORDER BY d.created_at DESC LIMIT 1`, sanitizeTenant(g.Tenant)),
-			g.CaseID).Scan(&objectKey)
-	}
-	if objectKey == "" {
-		http.Error(w, `{"error":"no document attached to this link"}`, http.StatusNotFound)
-		return
-	}
-	// sealed documents never leave via sharebox, nor the office's internal ones (the eligibility checklist)
-	var sealed, internal bool
-	_ = s.db.QueryRow(r.Context(), fmt.Sprintf(`
-		SELECT d.sealed, `+internalDocSQL+` FROM tenant_%s.documents d WHERE d.object_key=$1`, sanitizeTenant(g.Tenant)),
-		objectKey).Scan(&sealed, &internal)
-	if sealed {
-		http.Error(w, `{"error":"document is sealed"}`, http.StatusForbidden)
-		return
-	}
-	if internal {
-		http.Error(w, `{"error":"this document is not shared outside the review team"}`, http.StatusForbidden)
-		return
-	}
-	if _, err := s.consumeShare(r, token, "download"); err != nil {
+	g, err := s.peekShare(r, token)
+	if err != nil || g.Kind != "download" {
 		http.Error(w, `{"error":"link expired or invalid"}`, http.StatusGone)
 		return
 	}
-	// load part manifest (sealed multipart) if present
-	var partsRaw []byte
-	var plainSize int64
-	_ = s.db.QueryRow(r.Context(), fmt.Sprintf(`
-		SELECT coalesce(parts::text,''), coalesce(size_bytes,0) FROM tenant_%s.documents WHERE object_key=$1`,
-		sanitizeTenant(g.Tenant)), objectKey).Scan(&partsRaw, &plainSize)
-	var parts []partMeta
-	_ = json.Unmarshal(partsRaw, &parts)
-	name := strings.TrimSuffix(objectKey[strings.LastIndex(objectKey, "/")+1:], ".enc")
-	s.logCorrespondence(r, g.Tenant, g.CaseID, "OUT", "sharebox_download",
-		fmt.Sprintf("Document downloaded via secure link: %s", name), "", nil, nil, "sharebox:"+token[:8])
-	s.logActivity(r.Context(), g.Tenant, g.CaseID, "SHARE_DOWNLOAD",
-		fmt.Sprintf("Document %q downloaded via secure link (use %d/%d)", name, g.Uses+1, g.MaxUses))
-	s.streamDocRange(w, r, g.Tenant, objectKey, parts, plainSize, name)
+	v, need := s.publicViewer(r, g)
+	if need != "" {
+		shareNeedsMore(w, need)
+		return
+	}
+	s.serveSharedView(w, r, g, v)
 }
 
-// sharePage is the minimal public chrome for the no-login exchange.
+func shareNeedsMore(w http.ResponseWriter, need string) {
+	msg := "enter your name and e-mail on the link's page first"
+	if need == "sign-in" {
+		msg = "this link is for signed-in users only — open it and choose Sign in"
+	}
+	writeJSON(w, http.StatusForbidden, map[string]any{"error": msg, "need": need})
+}
+
 func sharePage(title, body, extra string) string {
 	return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">

@@ -104,7 +104,7 @@ func (s *server) partyChat(w http.ResponseWriter, r *http.Request) {
 	var expires time.Time
 	if err := s.db.QueryRow(r.Context(), `
 		SELECT tenant, case_id, kind, expires_at FROM public.share_links
-		WHERE token=$1 AND expires_at > now()`, token).
+		WHERE token=$1 AND expires_at > now() AND revoked_at IS NULL AND access = 'public'`, token).
 		Scan(&tenant, &caseID, &kind, &expires); err != nil {
 		http.Error(w, `{"error":"link expired or invalid"}`, http.StatusGone)
 		return
