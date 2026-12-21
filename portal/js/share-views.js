@@ -5,9 +5,10 @@
 // and #/shared/<token>, where a signed-in recipient opens a restricted link.
 const ShareViews = (() => {
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const day = (d) => (d ? new Date(d).toLocaleDateString("en-US", { dateStyle: "medium" }) : "—");
+  // A link works until the end of the chosen day (the server stores 23:59:59 UTC): show that day, not the next one.
+  const day = (d) => (d ? new Date(d).toLocaleDateString("en-US", { dateStyle: "medium", timeZone: "UTC" }) : "—");
   const when = (d) => (d ? new Date(d).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" }) : "—");
-  const iso = (d) => d.toISOString().slice(0, 10);
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; // local date
   const plus = (days) => iso(new Date(Date.now() + days * 864e5));
   const accessWords = {
     public: "Anyone with the link",
@@ -36,7 +37,7 @@ const ShareViews = (() => {
           ${docs.map((d) => `<option value="doc:${esc(d.doc_id || d.id)}">${esc(d.filename || "document")}</option>`).join("")}
         </select></label>
       <fieldset class="mfield"><legend>Who can open the link</legend>
-        ${Object.entries(accessWords).map(([k, v], i) => `<label style="display:block;margin:4px 0"><input type="radio" name="access" value="${k}" ${i === 0 ? "checked" : ""}> ${v}</label>`).join("")}
+        ${Object.entries(accessWords).map(([k, v], i) => `<label style="display:flex;align-items:center;gap:8px;margin:6px 0;font-weight:normal"><input type="radio" name="access" value="${k}" ${i === 0 ? "checked" : ""} style="width:auto;margin:0"> <span>${v}</span></label>`).join("")}
       </fieldset>
       <div class="sh-open">
         <label style="display:inline-block;margin-right:16px"><input type="checkbox" name="can_view" checked> Can view in the browser</label>
