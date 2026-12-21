@@ -153,3 +153,21 @@ class Fields(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlanPacket(unittest.TestCase):
+    def test_case_and_claim_numbers_on_page_two(self):
+        from pypdf import PdfReader
+        import io
+        raw = open(os.path.join(HERE, "assets", "office", "fl_plan_packet.pdf"), "rb").read()
+        out = ol.plan_packet(raw, {"case_number": "FL26-000216", "claims": [("C-1",), ("C-2",)]})
+        f = PdfReader(io.BytesIO(out)).get_fields()
+        self.assertEqual(f["Text1"].get("/V"), "FL26-000216")
+        self.assertEqual(f["Text2"].get("/V"), "C-1, C-2")
+        self.assertEqual(len(PdfReader(io.BytesIO(out)).pages), 8)
+
+    def test_many_claims_say_all(self):
+        self.assertEqual(ol.packet_claims({"claims": [(f"C{i}",) for i in range(5)]}), "ALL (5 claims)")
+
+    def test_a_form_without_the_field_goes_out_as_is(self):
+        self.assertEqual(ol.plan_packet(b"%PDF-not-a-form", {"case_number": "X"}), b"%PDF-not-a-form")
