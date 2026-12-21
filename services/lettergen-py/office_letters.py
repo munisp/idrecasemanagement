@@ -275,13 +275,51 @@ def _stage_fields(key: str, ctx: dict, ex: dict, f: dict) -> dict:
     return f
 
 
+# The FL Plan Packet's page 2 (Responding Party Claim Rebuttal Form): the office fills in the case number before it
+# goes to the plan (Workflow, Health Plan Notification step d). Field names are those of the 12.16.2026 form.
+PACKET_CASE_FIELD, PACKET_CLAIM_FIELD = "Text1", "Text2"
+
+
+def packet_claims(ctx: dict) -> str:
+    """The claim numbers for the packet's Claim Number line: each one when there are a few, else ALL (n claims)."""
+    nums = list(dict.fromkeys(c[0] for c in ctx.get("claims") or [] if c[0]))
+    if not nums:
+        return ""
+    return ", ".join(nums) if len(nums) <= 3 else f"ALL ({len(nums)} claims)"
+
+
+def plan_packet(raw: bytes, ctx: dict) -> bytes:
+    """The office's FL Plan Packet with the case (and claim) number filled in on page 2; every other field stays
+    blank and fillable for the plan. A form that does not have the fields goes out as it is."""
+    import io
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.generic import NameObject, BooleanObject
+    try:
+        reader = PdfReader(io.BytesIO(raw))
+        names = set((reader.get_fields() or {}).keys())
+        if PACKET_CASE_FIELD not in names or len(reader.pages) < 2:
+            return raw
+        w = PdfWriter(clone_from=reader)
+        values = {PACKET_CASE_FIELD: ctx.get("case_number") or ""}
+        if PACKET_CLAIM_FIELD in names:
+            values[PACKET_CLAIM_FIELD] = packet_claims(ctx)
+        w.update_page_form_field_values(w.pages[1], values, auto_regenerate=False)
+        w._root_object["/AcroForm"][NameObject("/NeedAppearances")] = BooleanObject(True)
+        out = io.BytesIO()
+        w.write(out)
+        return out.getvalue()
+    except Exception as e:  # never hold the plan's notice back over the form: send it blank, say so in the log
+        print(f"[lettergen] plan packet: case number not filled in ({e})", flush=True)
+        return raw
+
+
 def build(dsn: str, tenant: str, case_id: str, key: str):
     """(bytes, kind, extra): the filled letter as DOCX ("docx") or the office's PDF as is ("pdf"), and the extra
     filename fields. None when the key has no office letter on this case."""
+    ctx = bl.load_context(dsn, tenant, case_id)
     if key == "fl_plan_packet":
         with open(os.path.join(OFFICE, "fl_plan_packet.pdf"), "rb") as fh:
-            return fh.read(), "pdf", {}
-    ctx = bl.load_context(dsn, tenant, case_id)
+            return plan_packet(fh.read(), ctx), "pdf", {}
     ex = _extra(dsn, ctx)
     name = template_for(key, ctx, ex)
     if name is None:
