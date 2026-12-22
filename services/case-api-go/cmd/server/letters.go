@@ -70,6 +70,13 @@ func (s *server) requestLetterGen(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// The decision letter needs the Decision report's outcome and amounts: say which is missing now (2026-12-22).
+	if key == "final_order_rationale" {
+		if gap := s.decisionLetterGap(r.Context(), tenant, caseID); gap != "" {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": gap, "fix": "decision_report"})
+			return
+		}
+	}
 	// displayName(p): this flows straight into qa_reviews.drafted_by via lettergen-py, so a reviewer opening the
 	// QA queue sees who requested the letter, not a raw Keycloak UUID.
 	if err := s.enqueueLetter(r, tenant, caseID, caseNumber, key, displayName(p)); err != nil {

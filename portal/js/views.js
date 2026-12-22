@@ -1351,7 +1351,7 @@ const Views = (() => {
     if (a.startsWith("report:")) {
       // Generating is quick to ask for and takes a few seconds to land: the
       // step moves on once the generated document reaches the QA gate.
-      await Letters.gen(id, a.slice(7), true);
+      if (!(await Letters.gen(id, a.slice(7), true))) { wfRefresh([500]); return; }
       wfRefresh([2500, 5000, 9000, 15000, 25000, 40000]);
       return;
     }

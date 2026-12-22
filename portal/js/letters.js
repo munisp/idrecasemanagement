@@ -290,7 +290,19 @@ const Letters = (() => {
     try {
       await Api.cases.lettergen(id, key);
       UI.toast("Generating — the letter appears under Documents and in the QA queue in a few seconds. If something it needs is missing, the case’s activity says what.", { duration: 8000 });
-    } catch (e) { UI.toast(e.message, { kind: "warn", duration: 9000 }); }
+      return true;
+    } catch (e) {
+      // The decision letter is refused up front when the Decision report lacks the outcome or an amount: say so
+      // and open the report where it is filled in (2026-12-22).
+      const fix = /decision report/i.test(e.message || "");
+      UI.toast(fix ? `Not generated: ${e.message}.` : e.message, { kind: "warn", duration: 12000 });
+      if (fix) {
+        const tab = document.querySelector('[data-tab-btn="review"]'); if (tab) tab.click();
+        const dr = document.getElementById("p-dr-details");
+        if (dr) { dr.open = true; dr.scrollIntoView({ behavior: "smooth", block: "start" }); }
+      }
+      return false;
+    }
   }
 
   // The ineligible claims and their reasons are gathered from the claims themselves (the case's "Claims on this
