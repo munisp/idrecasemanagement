@@ -26,6 +26,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -496,9 +497,11 @@ func (s *server) persistEligibilityOutcome(r *http.Request, tenant, caseID, deci
 				caseID, decidedBy, opts.overrideReason), "#/cases/"+caseID)
 	}
 
+	reopened := false
 	switch result {
 	case "ELIGIBLE":
 		s.tellRespondentOpened(r.Context(), tenant, caseID) // the other side is in the dispute now
+		reopened = s.reopenIneligibleClosure(r, tenant, caseID)
 	case "INELIGIBLE":
 		s.tellRespondentClosed(r.Context(), tenant, caseID) // it was told of it: tell it it ended
 	}
@@ -519,7 +522,19 @@ func (s *server) persistEligibilityOutcome(r *http.Request, tenant, caseID, deci
 	if err := s.db.QueryRow(r.Context(),
 		fmt.Sprintf(`SELECT case_number FROM tenant_%s.cases WHERE id=$1`, sanitizeTenant(tenant)), caseID).Scan(&caseNumber); err == nil {
 		wfID := fmt.Sprintf("AHCA-%s-%s", strings.ToUpper(tenant), caseNumber)
-		_ = s.sigCase(r.Context(), tenant, caseID, wfID, "ELIGIBILITY_RESULT", map[string]any{"result": result, "reason": reason})
+		sig := map[string]any{"result": result, "reason": reason}
+		if reopened && s.tc != nil {
+			// The closed case's workflow had ended with the ineligible letter: start it again with the new result as
+			// its last signal, so the new run goes on to the acceptance letter instead of closing the case again.
+			_, derr := s.tc.DescribeWorkflowExecution(r.Context(), wfID, "")
+			if err := s.resumeCaseWorkflow(r.Context(), tenant, caseID, caseNumber, "Initial Review Pending", wfID, derr == nil,
+				map[string]any{"name": "ELIGIBILITY_RESULT", "data": sig}); err != nil {
+				slog.Error("reopen: workflow resume failed", "workflow", wfID, "err", err)
+				_ = s.sigCase(r.Context(), tenant, caseID, wfID, "ELIGIBILITY_RESULT", sig)
+			}
+		} else {
+			_ = s.sigCase(r.Context(), tenant, caseID, wfID, "ELIGIBILITY_RESULT", sig)
+		}
 	}
 	// The SOP has the Admin tell the PM and the Coder the result.
 	reasonSuffix := ""
@@ -714,4 +729,24 @@ func conflictSentences(raw []byte) []string {
 			strings.ReplaceAll(it.Field, "_", " "), it.Case, src, it.Document))
 	}
 	return out
+}
+
+// reopenIneligibleClosure (client feedback 2026-12-19 #1, decided 2026-12-22): an Eligible review -- a corrected
+// review or an approved override -- after the Ineligible Dispute letter has gone out reopens the case. Only a case the
+// ineligible letter closed ("Ineligible - Closed"); a dismissal, an opt-out or a refund stays closed. The case goes back
+// to Initial Review Pending, where an eligible case waits for its acceptance letter, and loses the closure reason.
+func (s *server) reopenIneligibleClosure(r *http.Request, tenant, caseID string) bool {
+	tag, err := s.db.Exec(r.Context(), fmt.Sprintf(`
+		UPDATE tenant_%s.cases SET internal_status='Initial Review Pending', agency_status='Pending Initial Review',
+		       details = details - 'withdrawal_dismissed_reason' - 'case_outcome', updated_at=now()
+		 WHERE id::text=$1 AND internal_status='Provider Closure Letter Issued'
+		   AND coalesce(details->>'case_outcome','')='Ineligible - Closed'`, sanitizeTenant(tenant)), caseID)
+	if err != nil || tag.RowsAffected() == 0 {
+		return false
+	}
+	s.logActivity(r.Context(), tenant, caseID, "CASE_REOPENED",
+		"Found eligible after the Ineligible Dispute letter had gone: the case is open again and goes on to the acceptance letter")
+	s.caseAlertAll(r, tenant, caseID, "CASE_REOPENED",
+		"Case "+caseID+": found eligible after the ineligible letter -- the case is open again; next: the acceptance letter", "#/cases/"+caseID)
+	return true
 }

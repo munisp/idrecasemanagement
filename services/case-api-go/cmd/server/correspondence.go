@@ -1814,13 +1814,19 @@ func (s *server) letterLinkFor(r *http.Request, tenant, caseID, artifact, rfiTo 
 		return ""
 	}
 	page := ""
-	for side := range s.letterSides(r, tenant, caseID, artifact, rfiTo, to, cc) {
+	sides := s.letterSides(r, tenant, caseID, artifact, rfiTo, to, cc)
+	// Every side first: the letter goes as a link only if all of them can open it, and no account is made for a
+	// letter that will go in full anyway.
+	for side := range sides {
 		// The other side has the dispute in its portal only once it is found eligible: until then (an ineligible or
 		// dismissal letter) a link would lead it to a dispute it cannot open, so the letter goes in full.
-		if !s.sideJoined(r.Context(), tenant, caseID, side) {
+		if !s.sideJoined(r.Context(), tenant, caseID, side) || !s.sideAccountPossible(r, tenant, caseID, side) {
 			return ""
 		}
-		org := s.sideContact(r.Context(), tenant, caseID, side).org
+	}
+	for side := range sides {
+		// A party with no portal account is given one (party_accounts_auto.go, client decision 2026-12-22).
+		org := s.ensureSideAccount(r, tenant, caseID, side)
 		switch {
 		case strings.HasPrefix(org, "tpa:"):
 			page = "#/tpa"

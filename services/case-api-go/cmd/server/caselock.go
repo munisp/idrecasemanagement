@@ -67,7 +67,9 @@ func caseLockMessage(lock string) string {
 		// Client feedback 2026-12-19 #1: say what can still be done, and how the result changes when new information arrives.
 		return "This dispute was found ineligible, so for now only letters, calls and document requests can be added. " +
 			"If new information arrives (a corrected date, amount or AOR), request the documents and run a new eligibility " +
-			"review from the Eligibility review section: the latest review decides, and an Eligible result reopens the case."
+			"review from the Eligibility review section: the latest review decides. An Eligible result (with an override, once " +
+			"Legal and Operations have approved it) reopens the case -- also after the Ineligible Dispute letter has gone -- and " +
+			"it goes on to the acceptance letter."
 	case lockNotVisible:
 		return "not found"
 	}
