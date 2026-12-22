@@ -216,6 +216,7 @@ const CaseLayout = (() => {
   const size = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB");
   function documents(id, docs) {
     const mayMove = Auth.can("CASE_MANAGER", "FEDERAL_ADMIN", "PLATFORM_ADMIN");
+    const mayVersion = Auth.can("CASE_MANAGER", "PM", "ATTORNEY", "CODER", "NURSE_PHYSICIAN", "QA", "FINANCE", "TENANT_ADMIN", "FEDERAL_ADMIN", "PLATFORM_ADMIN");
     const byFolder = {};
     docs.forEach((d) => { (byFolder[d.folder || "GENERAL"] = byFolder[d.folder || "GENERAL"] || []).push(d); });
     const analysis = (d) => {
@@ -226,11 +227,13 @@ const CaseLayout = (() => {
       return `<span class="muted">${esc(sentence(d.analysis_status))}</span>`;
     };
     const rows = (items) => items.map((d) => `<tr>
-      <td><a href="javascript:void(0)" onclick="Views.previewCaseDoc('${id}','${d.doc_id}', this.dataset.name)" data-name="${esc(d.filename || "")}" class="doc-name" title="View it here">${d.sealed ? "🔒 " : ""}${esc(d.filename || d.doc_id.slice(0, 8) + "…")}</a>
+      <td><a href="javascript:void(0)" onclick="Views.previewCaseDoc('${id}','${d.doc_id}', this.dataset.name)" data-name="${esc(d.filename || "")}" class="doc-name" title="View it here">${d.sealed ? "🔒 " : ""}${esc(d.filename || d.doc_id.slice(0, 8) + "…")}</a>${(d.version || 1) > 1 ? ` <span class="badge">v${d.version}</span>` : ""}
         <div class="muted">${esc((d.content_type || "").split("/").pop().toUpperCase())} · ${size(d.size_bytes || 0)}${d.scan_status && d.scan_status !== "CLEAN" ? ` · <span class="badge warn">${esc(sentence(d.scan_status))}</span>` : ""}</div></td>
       <td>${who(d.uploaded_by)}<div class="muted">${fmtDate(d.uploaded_at)}</div></td>
       <td>${analysis(d)}</td>
       <td class="doc-acts"><a href="javascript:void(0)" onclick="Views.downloadDoc('${id}','${d.doc_id}')">Download</a>
+        ${(d.version || 1) > 1 ? ` · <a href="javascript:void(0)" onclick="ShareViews.versions('${id}','${d.doc_id}')">Versions</a>` : ""}
+        ${mayVersion && !d.sealed && !String(d.uploaded_by || "").startsWith("lettergen:") ? ` · <label class="linkish" style="cursor:pointer;color:var(--link,#2563eb)">New version<input type="file" hidden onchange="ShareViews.newVersion('${id}','${d.doc_id}',this)"></label>` : ""}
         ${!d.sealed && !String(d.uploaded_by || "").startsWith("lettergen:") ? ` · <a href="javascript:void(0)" onclick="Views.showAnalysis('${id}','${d.doc_id}')">What was read</a>` : ""}
         ${/\.(txt|835|edi|x12)$/i.test(d.filename || "") ? ` · <a href="javascript:void(0)" onclick="Views.era835Fn('${id}','${d.doc_id}')">835 → table</a>` : ""}
         ${mayMove ? `<select class="mini" aria-label="Move to folder" onchange="Views.moveDoc('${id}','${d.doc_id}',this.value,this)"><option value="">Move…</option>
@@ -349,5 +352,5 @@ const CaseLayout = (() => {
     }
   }
 
-  return { header, filedWithChip, story, moreMenu, nextStep, showSteps, documents, toggleUpload, timeline, tabs, select, reveal, distribute, markTabs, bind };
+  return { header, filedWithChip, story, moreMenu, nextStep, showSteps, documents, toggleUpload, timeline, tabs, select, reveal, distribute, markTabs, bind, who };
 })();

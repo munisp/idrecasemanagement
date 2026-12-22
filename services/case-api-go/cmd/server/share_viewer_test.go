@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"image"
 	"strings"
 	"testing"
 )
@@ -34,20 +35,22 @@ func onePagePDF() []byte {
 }
 
 func TestRenderPDFPagesAndViewer(t *testing.T) {
-	pages, total, err := renderPDFPages(onePagePDF())
+	pages, total, err := renderPDFPages(onePagePDF(), func(im image.Image) image.Image {
+		return stampViewerPage(im, []string{"Dr. Test Viewer (t@example.test)", "Case FL26-1 · 22 Dec 2026 10:00 UTC · IP 10.0.0.1"}, "ABCD-EFGH")
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if total != 1 || len(pages) != 1 || len(pages[0]) < 1000 || pages[0][0] != 0xFF || pages[0][1] != 0xD8 {
 		t.Fatalf("want one JPEG page, got total=%d pages=%d", total, len(pages))
 	}
-	html := viewOnlyPage(`Letter <x>.pdf`, "FL26-1", pages, 3)
-	for _, want := range []string{`data:image/jpeg;base64,`, `Letter &lt;x&gt;.pdf`, "view only", "first 1 of 3 pages", "@media print"} {
+	html := viewOnlyPage(`Letter <x>.pdf`, "FL26-1", pages, 3, "ABCD-EFGH", "https://portal.test/api/share/event")
+	for _, want := range []string{`data:image/jpeg;base64,`, `Letter &lt;x&gt;.pdf`, "view only", "first 1 of 3 pages", "@media print", `"ABCD-EFGH"`, "sendBeacon", "printscreen"} {
 		if !strings.Contains(html, want) {
 			t.Errorf("viewer page lacks %q", want)
 		}
 	}
-	for _, bad := range []string{"<script", "application/pdf", "download="} {
+	for _, bad := range []string{"application/pdf", "download="} {
 		if strings.Contains(html, bad) {
 			t.Errorf("viewer page must not contain %q", bad)
 		}
@@ -55,7 +58,7 @@ func TestRenderPDFPagesAndViewer(t *testing.T) {
 }
 
 func TestRenderPDFPagesRejectsJunk(t *testing.T) {
-	if _, _, err := renderPDFPages([]byte("not a pdf")); err == nil {
+	if _, _, err := renderPDFPages([]byte("not a pdf"), nil); err == nil {
 		t.Fatal("junk should not render")
 	}
 }

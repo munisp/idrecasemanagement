@@ -150,6 +150,25 @@ func (s *server) uploadDocument(w http.ResponseWriter, r *http.Request) {
 	}
 	sealedDoc := r.FormValue("sealed") == "true" // offer justifications: sealed until reveal
 
+	// A new version of a document already on the case (doc_versions.go): staff only.
+	var prev *docCurrent
+	if replaces := strings.TrimSpace(r.FormValue("replaces")); replaces != "" {
+		if !hasAnyRole(p, docVersionStaff...) {
+			http.Error(w, `{"error":"only the review team may add a new version"}`, http.StatusForbidden)
+			return
+		}
+		var err error
+		if prev, err = s.loadDocCurrent(r.Context(), tenant, caseID, replaces); err != nil {
+			http.Error(w, `{"error":"the document to replace is not on this case"}`, http.StatusNotFound)
+			return
+		}
+		if prev.Sealed {
+			http.Error(w, `{"error":"a sealed document cannot be replaced"}`, http.StatusConflict)
+			return
+		}
+		sealedDoc = false
+	}
+
 	// security gate: content policy + ClamAV before anything is sealed/stored
 	if err := docPolicy(hdr.Filename, raw); err != nil {
 		http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusUnsupportedMediaType)
@@ -177,6 +196,9 @@ func (s *server) uploadDocument(w http.ResponseWriter, r *http.Request) {
 
 	docID := newUUID()
 	objectKey := fmt.Sprintf("%s/cases/%s/%s.enc", tenant, caseID, docID)
+	if prev != nil {
+		docID = prev.ID // the same document, its next version under a new storage key
+	}
 
 	// 1. Encrypt through the vault (plaintext never touches disk/object storage).
 	ct, err := s.vaultSealDoc(r, tenant, objectKey, raw)
@@ -203,12 +225,17 @@ func (s *server) uploadDocument(w http.ResponseWriter, r *http.Request) {
 		folder = "GENERAL"
 	}
 	var version int
-	err = s.db.QueryRow(r.Context(), fmt.Sprintf(`
+	if prev != nil {
+		folder = prev.Folder
+		version, err = s.replaceDocVersion(r.Context(), tenant, prev, caseID, objectKey, hdr.Filename, hdr.Header.Get("Content-Type"), p.Subject, len(raw))
+	} else {
+		err = s.db.QueryRow(r.Context(), fmt.Sprintf(`
 		INSERT INTO tenant_%s.documents
 		  (id, case_id, object_key, size_bytes, content_type, sealed, uploaded_by, version, scan_status, filename, folder)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,1,'CLEAN',$8,$9) RETURNING version`, sanitizeTenant(tenant)),
-		docID, caseID, objectKey, len(raw), hdr.Header.Get("Content-Type"), sealedDoc, p.Subject, hdr.Filename, folder).
-		Scan(&version)
+			docID, caseID, objectKey, len(raw), hdr.Header.Get("Content-Type"), sealedDoc, p.Subject, hdr.Filename, folder).
+			Scan(&version)
+	}
 	if err != nil {
 		http.Error(w, `{"error":"db"}`, http.StatusInternalServerError)
 		return
@@ -240,9 +267,15 @@ func (s *server) uploadDocument(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 6. Unified timeline entry (visible in caseDetail + account 360 + voice).
-	s.logActivity(r.Context(), tenant, caseID, "DOCUMENT_UPLOADED",
-		fmt.Sprintf("%s uploaded %q (%d bytes, sealed=%v) by %s — analysis queued",
-			hdr.Filename, hdr.Filename, len(raw), sealedDoc, p.Subject))
+	if prev != nil {
+		s.logActivity(r.Context(), tenant, caseID, "DOCUMENT_VERSION",
+			fmt.Sprintf("Version %d of %q uploaded by %s as %q (version %d kept in the history) — analysis queued",
+				version, prev.Filename, displayName(p), hdr.Filename, version-1))
+	} else {
+		s.logActivity(r.Context(), tenant, caseID, "DOCUMENT_UPLOADED",
+			fmt.Sprintf("%s uploaded %q (%d bytes, sealed=%v) by %s — analysis queued",
+				hdr.Filename, hdr.Filename, len(raw), sealedDoc, p.Subject))
+	}
 	analysis := "QUEUED" // doc-intel consumes doc.uploaded
 	if quarantined {
 		analysis = "BLOCKED"
@@ -411,7 +444,7 @@ func (s *server) listDocuments(w http.ResponseWriter, r *http.Request) {
 		SELECT d.id, d.content_type, d.size_bytes, d.sealed, d.created_at,
 		       COALESCE(a.status,'QUEUED'), COALESCE(a.doc_type,''),
 		       COALESCE(d.filename,''), COALESCE(d.folder,'GENERAL'),
-		       COALESCE(d.scan_status,'PENDING'), COALESCE(d.uploaded_by,'')
+		       COALESCE(d.scan_status,'PENDING'), COALESCE(d.uploaded_by,''), COALESCE(d.version,1)
 		FROM tenant_%s.documents d
 		LEFT JOIN public.doc_analysis a ON a.doc_id = d.id
 		WHERE d.case_id=$1`+hide+` ORDER BY d.folder, d.created_at DESC, d.id DESC
@@ -425,14 +458,14 @@ func (s *server) listDocuments(w http.ResponseWriter, r *http.Request) {
 	out := []map[string]any{}
 	for rows.Next() {
 		var id, ct, status, dtype, fname, folder, scan, by string
-		var size int
+		var size, version int
 		var sealed bool
 		var at time.Time
-		if rows.Scan(&id, &ct, &size, &sealed, &at, &status, &dtype, &fname, &folder, &scan, &by) == nil {
+		if rows.Scan(&id, &ct, &size, &sealed, &at, &status, &dtype, &fname, &folder, &scan, &by, &version) == nil {
 			out = append(out, map[string]any{
 				"doc_id": id, "content_type": ct, "size_bytes": size, "sealed": sealed,
 				"uploaded_at": at, "analysis_status": status, "doc_type": dtype,
-				"filename": fname, "folder": folder, "scan_status": scan, "uploaded_by": by,
+				"filename": fname, "folder": folder, "scan_status": scan, "uploaded_by": by, "version": version,
 			})
 		}
 	}

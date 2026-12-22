@@ -50,6 +50,9 @@ const ShareViews = (() => {
       <label class="mfield"><span>Link works until</span>
         <input type="date" name="expires_at" value="${plus(7)}" min="${plus(1)}" max="${plus(365)}" required></label>
       <label style="display:block;margin:8px 0"><input type="checkbox" name="watermark" checked> Watermark every copy with who it was shared with, the case number and the date</label>
+      <label class="mfield sh-pw"><span>Password (optional)</span><input type="password" name="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="At least 8 characters">
+        <small class="muted">Give the password to the recipient separately, by phone or another message.</small></label>
+      <label class="sh-ask" style="display:block;margin:8px 0"><input type="checkbox" name="ask_approval"> Ask recipients to approve the documents or request changes</label>
       <label class="mfield"><span>Note for your own list (optional)</span><input name="label" maxlength="120" placeholder="e.g. Records for Acme TPA"></label>
       <p class="muted">Recipients get a link, never an attachment. The link page explains how to open it, and you can turn it off at any time.</p>
       </div>`;
@@ -61,6 +64,9 @@ const ShareViews = (() => {
         const a = box.querySelector('input[name="access"]:checked')?.value;
         box.querySelector(".sh-orgs").hidden = a !== "restricted";
         box.querySelector(".sh-open").hidden = a === "restricted";
+        // .mfield sets its own display, so "hidden" alone would not hide it.
+        box.querySelector(".sh-pw").style.display = a === "restricted" ? "none" : "";
+        box.querySelector(".sh-ask").style.display = a === "public" ? "none" : "";
       };
       box.addEventListener("change", sync);
       sync();
@@ -73,6 +79,8 @@ const ShareViews = (() => {
       can_view: !!v.can_view,
       can_download: !!v.can_download,
       watermark: !!v.watermark,
+      password: v.access === "restricted" ? "" : (v.password || ""),
+      ask_approval: v.access !== "public" && !!v.ask_approval,
       expires_at: v.expires_at,
       label: v.label || "",
       max_uses: 0,
@@ -108,23 +116,27 @@ const ShareViews = (() => {
     };
     el.innerHTML = `<table class="table compact share-links"><thead><tr><th>Shared</th><th>Who can open it</th><th>Until</th><th>Use</th><th>Status</th><th></th></tr></thead><tbody>
       ${dl.map((l) => `<tr data-id="${esc(l.id)}">
-        <td>${esc(l.label || l.what)}${l.label ? `<br><span class="muted">${esc(l.what)}</span>` : ""}${l.watermark ? `<br><span class="muted">watermarked</span>` : ""}</td>
+        <td>${esc(l.label || l.what)}${l.label ? `<br><span class="muted">${esc(l.what)}</span>` : ""}${l.watermark ? `<br><span class="muted">watermarked</span>` : ""}${l.password ? `<br><span class="muted">password</span>` : ""}${l.ask_approval ? `<br><span class="muted">approval requested</span>` : ""}
+          ${(l.decisions || []).map((x) => `<br><span class="badge ${x.decision === "APPROVED" ? "ok" : "warn"}">${x.decision === "APPROVED" ? "Approved" : "Changes requested"}</span> <span class="muted">by ${esc(x.by)}${x.org ? `, ${esc(x.org)}` : ""}${x.comment ? `: ${esc(x.comment)}` : ""}</span>`).join("")}</td>
         <td>${who(l)}</td>
         <td>${day(l.expires_at)}</td>
-        <td>${l.views} view(s), ${l.uses}/${l.max_uses} download(s)${l.last_visit ? `<br><span class="muted">last ${when(l.last_visit)}</span>` : ""}</td>
+        <td>${l.views} view(s), ${l.uses}/${l.max_uses} download(s)${l.last_visit ? `<br><span class="muted">last ${when(l.last_visit)}</span>` : ""}${l.capture_attempts ? `<br><span class="badge warn">${l.capture_attempts} screenshot/print attempt(s)</span>` : ""}</td>
         <td>${esc(l.status)}${l.revoked_at ? `<br><span class="muted">by ${esc(l.revoked_by)}</span>` : ""}</td>
         <td style="white-space:nowrap">
           ${l.url ? `<button type="button" class="mini ghost sl-copy" data-url="${esc(l.url)}">Copy link</button>` : ""}
           ${l.status !== "revoked" ? `<button type="button" class="mini ghost sl-exp">Change expiry</button>
             <button type="button" class="mini ghost sl-off">Turn off</button>` : ""}
           <button type="button" class="mini ghost sl-who">Who opened it</button></td></tr>`).join("")}
-      </tbody></table>`;
+      </tbody></table>
+      <p><button type="button" class="mini ghost sl-trace">Trace a leaked copy</button></p>`;
     el.onclick = async (ev) => {
       const b = ev.target.closest("button");
       if (!b) return;
       const id = b.closest("tr")?.dataset.id;
       try {
-        if (b.classList.contains("sl-copy")) {
+        if (b.classList.contains("sl-trace")) {
+          await traceTool();
+        } else if (b.classList.contains("sl-copy")) {
           await navigator.clipboard.writeText(b.dataset.url);
           UI.toast("Link copied");
         } else if (b.classList.contains("sl-off")) {
@@ -171,6 +183,12 @@ const ShareViews = (() => {
         ${!info.can_download ? `<p class="muted">Your organization may view these documents; downloading is turned off.</p>` : ""}
         ${info.watermark ? `<p class="muted">Each copy is marked with your name, the case number and the date.</p>` : ""}
         <p class="muted">Opening and downloading are recorded on the case. <a href="/api/share/help" target="_blank" rel="noopener">How shared links work</a></p>
+        ${info.ask_approval ? `<div class="sh-decide" style="margin-top:12px;padding:12px;border:1px solid var(--line,#e5e7eb);border-radius:8px">
+          <strong>The sender asked you to review these documents.</strong>
+          ${info.my_decision ? `<p class="muted">You answered: ${info.my_decision === "APPROVED" ? "approved" : "changes requested"}${info.my_comment ? ` (${esc(info.my_comment)})` : ""}. You can answer again.</p>` : ""}
+          <textarea name="comment" rows="2" maxlength="2000" placeholder="Comment (needed when you request changes)" style="width:100%;margin:8px 0"></textarea>
+          <button type="button" class="mini primary sh-approve">Approve</button>
+          <button type="button" class="mini ghost sh-changes">Request changes</button></div>` : ""}
         <div id="sh-viewer"></div>
       </div>`;
     const wire = () => {
@@ -188,7 +206,14 @@ const ShareViews = (() => {
             const isPage = (f.blob.type || "").startsWith("text/html");
             document.getElementById("sh-viewer").innerHTML = isImg
               ? `<img src="${url}" alt="${esc(f.name)}" style="max-width:100%;margin-top:12px;border:1px solid var(--line,#e5e7eb)">`
-              : `<iframe src="${url}" title="${esc(f.name)}"${isPage ? ' sandbox=""' : ""} style="width:100%;height:75vh;margin-top:12px;border:1px solid var(--line,#e5e7eb)"></iframe>`;
+              : `<iframe src="${url}" title="${esc(f.name)}"${isPage ? ' sandbox="allow-scripts"' : ""} style="width:100%;height:75vh;margin-top:12px;border:1px solid var(--line,#e5e7eb)"></iframe>`;
+          } else if (b.classList.contains("sh-approve") || b.classList.contains("sh-changes")) {
+            const comment = box.querySelector(".sh-decide textarea")?.value.trim() || "";
+            const decision = b.classList.contains("sh-approve") ? "APPROVED" : "CHANGES_REQUESTED";
+            if (decision === "CHANGES_REQUESTED" && comment.length < 3) { UI.toast("Say what should change.", { kind: "warn" }); return; }
+            await Api.shared.decide(token, { decision, comment });
+            UI.toast(decision === "APPROVED" ? "Approval sent" : "Change request sent");
+            App.rerender();
           } else if (b.classList.contains("sh-dl")) {
             await Api.shared.download(token, doc);
           } else if (b.classList.contains("sh-all")) {
@@ -200,5 +225,59 @@ const ShareViews = (() => {
     return { html, wire };
   }
 
-  return { shareDialog, linksBox, page };
+  // Find who a leaked screenshot or code came from (share_protect.go).
+  async function traceTool() {
+    const html = `<p class="muted">Every view-only page carries a faint code. Upload a screenshot to bring it out, then type the code to see who opened that copy.</p>
+      <p><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" class="tr-file"> <button type="button" class="mini tr-reveal">Bring out the code</button></p>
+      <div class="tr-img"></div>
+      <p><input class="tr-code" placeholder="e.g. ABCD-EFGH" maxlength="9" style="width:12em"> <button type="button" class="mini tr-look">Look up</button></p>
+      <div class="tr-out"></div>`;
+    setTimeout(() => {
+      const box = document.querySelector(".tr-file")?.closest("form, .modal, div");
+      if (!box) return;
+      box.addEventListener("click", async (ev) => {
+        const b = ev.target.closest("button");
+        if (!b) return;
+        try {
+          if (b.classList.contains("tr-reveal")) {
+            const f = box.querySelector(".tr-file").files[0];
+            if (!f) { UI.toast("Choose a screenshot first.", { kind: "warn" }); return; }
+            const blob = await Api.program.shareTraceReveal(f);
+            box.querySelector(".tr-img").innerHTML = `<img src="${URL.createObjectURL(blob)}" alt="Screenshot with the code brought out" style="max-width:100%;border:1px solid var(--line,#e5e7eb)">`;
+          } else if (b.classList.contains("tr-look")) {
+            const code = box.querySelector(".tr-code").value.trim();
+            const r = await Api.program.shareTrace(code);
+            box.querySelector(".tr-out").innerHTML = `<table class="table compact"><tbody>
+              <tr><th>Who</th><td>${esc(r.name || (r.email ? "" : r.viewer || "someone with the link"))}${r.email ? ` &lt;${esc(r.email)}&gt;` : ""}${r.org ? ` · ${esc(r.org)}` : ""}</td></tr>
+              <tr><th>When</th><td>${when(r.viewed_at)}</td></tr><tr><th>From</th><td>${esc(r.ip || "")}</td></tr>
+              <tr><th>Document</th><td>${esc(r.document || "")}</td></tr><tr><th>Case</th><td>${esc(r.case_number || "")}</td></tr>
+              <tr><th>Link</th><td>${esc(r.link || "")}</td></tr></tbody></table>`;
+          }
+        } catch (e) { UI.toast(e.message, { kind: "warn" }); }
+      });
+    }, 0);
+    await UI.modal({ title: "Trace a leaked copy", html, wide: true, submitLabel: "Close" });
+  }
+
+  // Document versions (doc_versions.go): list old copies, upload a new one.
+  async function versions(caseId, docId) {
+    try {
+      const r = await Api.cases.docVersions(caseId, docId);
+      const rows = (r.versions || []).map((v) => `<tr><td>v${v.version}${v.current ? " (current)" : ""}</td><td>${esc(v.filename || "")}</td><td>${typeof CaseLayout !== "undefined" ? CaseLayout.who(v.uploaded_by) : esc(v.uploaded_by || "")}<div class="muted">${when(v.uploaded_at)}</div></td>
+        <td>${v.current ? "" : `<button type="button" class="mini ghost" onclick="ShareViews.versionDownload('${caseId}','${docId}',${v.version},'${esc(v.filename || "document")}')">Download</button>`}</td></tr>`).join("");
+      await UI.modal({ title: "Versions", wide: true, submitLabel: "Close",
+        html: `<table class="table compact"><thead><tr><th>Version</th><th>File</th><th>Uploaded</th><th></th></tr></thead><tbody>${rows}</tbody></table>` });
+    } catch (e) { UI.toast(e.message, { kind: "warn" }); }
+  }
+  async function versionDownload(caseId, docId, n, name) {
+    try { await Api.cases.docVersionDownload(caseId, docId, n, name); } catch (e) { UI.toast(e.message, { kind: "warn" }); }
+  }
+  async function newVersion(caseId, docId, input) {
+    const f = input.files[0];
+    if (!f) return;
+    try { await Api.cases.uploadVersion(caseId, docId, f); UI.toast("New version uploaded"); App.rerender(); }
+    catch (e) { UI.toast(e.message, { kind: "warn" }); input.value = ""; }
+  }
+
+  return { shareDialog, linksBox, page, traceTool, versions, versionDownload, newVersion };
 })();

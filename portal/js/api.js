@@ -110,6 +110,19 @@ const Api = (() => {
 
   const t = () => `/v1/tenants/${tenant}`;
 
+  // POST a file, get a picture back (share-trace reveal).
+  async function postForBlob(path, fd) {
+    const tok = await Auth.token();
+    if (!tok) throw new Error("unauthenticated");
+    const resp = await fetch(window.IDRE_CONFIG.apiBase + path, { method: "POST", body: fd, headers: { Authorization: `Bearer ${tok}` } });
+    if (!resp.ok) {
+      let why = `HTTP ${resp.status}`;
+      try { const j = JSON.parse(await resp.text()); if (j.error) why = j.error; } catch { /* keep the status */ }
+      throw new Error(why);
+    }
+    return resp.blob();
+  }
+
   // ---- Uploads: the rules first, and big files in chunks that survive a
   // pause, a dropped connection or a reload (portal_uploads.go). ----
   const Uploads = (() => {
@@ -232,6 +245,7 @@ const Api = (() => {
       info: (token) => req("GET", `${t()}/shared/${encodeURIComponent(token)}`),
       view: (token, doc) => fetchBlob(`${t()}/shared/${encodeURIComponent(token)}/view${doc ? `?doc=${encodeURIComponent(doc)}` : ""}`),
       download: (token, doc) => download(`${t()}/shared/${encodeURIComponent(token)}/download${doc ? `?doc=${encodeURIComponent(doc)}` : ""}`, "shared-documents"),
+      decide: (token, p) => req("POST", `${t()}/shared/${encodeURIComponent(token)}/decision`, p),
     },
     // Partner API keys (api_keys.go): kind "tpa" | "hp" for an organization's own keys, "staff" for every key in the tenant.
     apiKeys: {
@@ -331,6 +345,14 @@ const Api = (() => {
         fd.append("file", file);
         if (sealed) fd.append("sealed", "true");
         if (folder) fd.append("folder", folder);
+        return req("POST", `${t()}/cases/${id}/documents`, fd, true);
+      },
+      docVersions: (id, docId) => req("GET", `${t()}/cases/${id}/documents/${docId}/versions`),
+      docVersionDownload: (id, docId, n, name) => download(`${t()}/cases/${id}/documents/${docId}/versions/${n}/download`, name),
+      uploadVersion: (id, docId, file) => {
+        const fd = new FormData();
+        fd.append("file", file);
+        fd.append("replaces", docId);
         return req("POST", `${t()}/cases/${id}/documents`, fd, true);
       },
       moveDoc: (id, docId, folder) => req("PATCH", `${t()}/cases/${id}/documents/${docId}`, { folder }),
@@ -582,6 +604,8 @@ const Api = (() => {
       shareExpiry: (caseId, id, expiresAt) => req("PATCH", `${t()}/cases/${caseId}/share-links/${encodeURIComponent(id)}`, { expires_at: expiresAt }),
       shareVisits: (caseId, id) => req("GET", `${t()}/cases/${caseId}/share-links/${encodeURIComponent(id)}/visits`),
       shareOrgs: (caseId) => req("GET", `${t()}/cases/${caseId}/share-orgs`),
+      shareTrace: (code) => req("GET", `${t()}/share-trace/${encodeURIComponent(code)}`),
+      shareTraceReveal: (file) => { const fd = new FormData(); fd.append("file", file); return postForBlob(`${t()}/share-trace/reveal`, fd); },
       invoices: (caseId) => req("GET", `${t()}/cases/${caseId}/invoices`),
       issueInvoice: (caseId, p) => req("POST", `${t()}/cases/${caseId}/invoices`, p),
       settleInvoice: (invId, action, ref, refundMethod) => req("POST", `${t()}/invoices/${invId}/settle`, { action, remittance_ref: ref, refund_method: refundMethod || "" }),

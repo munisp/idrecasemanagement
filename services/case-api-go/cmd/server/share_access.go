@@ -20,11 +20,11 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"net/http"
 	"net/mail"
 	"regexp"
@@ -132,6 +132,8 @@ type shareLinkInput struct {
 	Watermark   bool       `json:"watermark"`
 	Label       string     `json:"label"`
 	Orgs        []shareOrg `json:"orgs"`
+	Password    string     `json:"password"`     // optional; told to the recipient separately from the link
+	AskApproval bool       `json:"ask_approval"` // recipients approve or ask for changes through the link
 }
 
 // parseShareExpiry turns a date or time into an expiry: a bare date means the end of that day (UTC).
@@ -220,6 +222,17 @@ func normalizeShareInput(in *shareLinkInput, caseOrgs []shareOrg, now time.Time)
 		return time.Time{}, errors.New("allow viewing, downloading or both")
 	}
 	in.CanView, in.CanDownload = &view, &dl
+	if in.Password != "" {
+		if in.Access == shareAccessRestricted || in.Kind != "download" {
+			return time.Time{}, errors.New("a password is for links opened without signing in")
+		}
+		if len(in.Password) < sharePasswordMin || len(in.Password) > 128 {
+			return time.Time{}, fmt.Errorf("a link password needs at least %d characters", sharePasswordMin)
+		}
+	}
+	if in.AskApproval && (in.Kind != "download" || in.Access == shareAccessPublic) {
+		return time.Time{}, errors.New("approvals need to know who answers: use a name-and-email link or a sign-in link")
+	}
 	if in.MaxUses <= 0 && in.Kind == "download" && in.Access != shareAccessPublic {
 		in.MaxUses = 100 // several people at an organization may each download
 	}
@@ -262,6 +275,13 @@ func (s *server) createShareLink(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	pwHash := ""
+	if in.Password != "" {
+		if pwHash, err = hashSharePassword(in.Password); err != nil {
+			http.Error(w, `{"error":"password"}`, http.StatusInternalServerError)
+			return
+		}
+	}
 	buf := make([]byte, 24)
 	_, _ = rand.Read(buf)
 	token := hex.EncodeToString(buf)
@@ -274,11 +294,11 @@ func (s *server) createShareLink(w http.ResponseWriter, r *http.Request) {
 	var id string
 	if err := tx.QueryRow(r.Context(), `
 		INSERT INTO public.share_links (token, tenant, case_id, kind, object_key, expires_at, max_uses, max_files, created_by,
-		                                access, can_view, can_download, watermark, label)
-		VALUES ($1,$2,$3,$4, nullif($5,''), $6, $7, $7, $8, $9, $10, $11, $12, nullif($13,''))
+		                                access, can_view, can_download, watermark, label, password_hash, ask_approval)
+		VALUES ($1,$2,$3,$4, nullif($5,''), $6, $7, $7, $8, $9, $10, $11, $12, nullif($13,''), nullif($14,''), $15)
 		RETURNING id::text`,
 		token, tenant, caseID, in.Kind, in.ObjectKey, expires, in.MaxUses, p.Subject,
-		in.Access, *in.CanView, *in.CanDownload, in.Watermark, in.Label).Scan(&id); err != nil {
+		in.Access, *in.CanView, *in.CanDownload, in.Watermark, in.Label, pwHash, in.AskApproval).Scan(&id); err != nil {
 		http.Error(w, `{"error":"db"}`, http.StatusInternalServerError)
 		return
 	}
@@ -300,7 +320,7 @@ func (s *server) createShareLink(w http.ResponseWriter, r *http.Request) {
 	s.logAudit(r.Context(), tenant, caseID, "SHARE_LINK_CREATED", map[string]any{
 		"by": p.Subject, "link_id": id, "kind": in.Kind, "expires_at": expires.Format(time.RFC3339), "max_uses": in.MaxUses,
 		"object_key": in.ObjectKey, "access": in.Access, "can_view": *in.CanView, "can_download": *in.CanDownload,
-		"watermark": in.Watermark, "orgs": in.Orgs,
+		"watermark": in.Watermark, "orgs": in.Orgs, "password": in.Password != "", "ask_approval": in.AskApproval,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "token": token, "path": "/api/share/" + token, "kind": in.Kind,
 		"url": strings.TrimRight(s.cfg.PortalBaseURL, "/") + "/s/" + token, "access": in.Access, "expires_at": expires.Format(time.RFC3339)})
@@ -362,7 +382,14 @@ func (s *server) listShareLinks(w http.ResponseWriter, r *http.Request) {
 		       coalesce((SELECT json_agg(json_build_object('kind',o.org_kind,'id',o.org_id,'name',o.org_name,
 		                 'can_view',o.can_view,'can_download',o.can_download)) FROM public.share_link_orgs o WHERE o.token=l.token), '[]'),
 		       (SELECT max(v.created_at) FROM public.share_link_visits v WHERE v.token=l.token),
-		       coalesce((SELECT d.filename FROM tenant_%s.documents d WHERE d.object_key=l.object_key LIMIT 1),'')
+		       coalesce((SELECT d.filename FROM tenant_%[1]s.documents d WHERE d.object_key=l.object_key LIMIT 1),
+		                (SELECT d.filename FROM public.document_versions v JOIN tenant_%[1]s.documents d ON d.id=v.doc_id
+		                 WHERE v.object_key=l.object_key AND v.tenant=l.tenant LIMIT 1),''),
+		       l.password_hash IS NOT NULL, l.ask_approval,
+		       coalesce((SELECT json_agg(json_build_object('decision',x.decision,'comment',x.comment,'by',coalesce(x.name||' ('||x.email||')', x.user_sub),
+		                 'org',x.org,'doc',x.doc_name,'at',x.created_at) ORDER BY x.created_at DESC)
+		                 FROM public.share_link_decisions x WHERE x.token=l.token), '[]'),
+		       (SELECT count(*) FROM public.share_link_visits v WHERE v.token=l.token AND v.action='capture')
 		FROM public.share_links l WHERE l.tenant=$1 AND l.case_id=$2
 		ORDER BY l.created_at DESC LIMIT 200`, sanitizeTenant(tenant)), tenant, caseID)
 	if err != nil {
@@ -381,8 +408,11 @@ func (s *server) listShareLinks(w http.ResponseWriter, r *http.Request) {
 		var uses, maxUses, views int
 		var orgs []byte
 		var filename string
+		var hasPw, askApproval bool
+		var decisions []byte
+		var captures int
 		if rows.Scan(&id, &token, &kind, &access, &view, &dl, &wm, &label, &key, &created, &by, &expires, &revoked, &revokedBy,
-			&uses, &maxUses, &views, &orgs, &lastVisit, &filename) != nil {
+			&uses, &maxUses, &views, &orgs, &lastVisit, &filename, &hasPw, &askApproval, &decisions, &captures) != nil {
 			continue
 		}
 		what := shareWhat(key)
@@ -401,7 +431,8 @@ func (s *server) listShareLinks(w http.ResponseWriter, r *http.Request) {
 		item := map[string]any{"id": id, "kind": kind, "access": access, "can_view": view, "can_download": dl, "watermark": wm,
 			"label": label, "what": what, "created_at": created, "created_by": by, "expires_at": expires,
 			"revoked_at": revoked, "revoked_by": revokedBy, "uses": uses, "max_uses": maxUses, "views": views,
-			"orgs": json.RawMessage(orgs), "last_visit": lastVisit, "status": status}
+			"orgs": json.RawMessage(orgs), "last_visit": lastVisit, "status": status,
+			"password": hasPw, "ask_approval": askApproval, "decisions": json.RawMessage(decisions), "capture_attempts": captures}
 		if status == "active" {
 			item["url"] = base + "/s/" + token
 		}
@@ -513,22 +544,8 @@ func shareCookieName(token string) string { return "idre_share_" + token[:16] }
 
 // identifiedViewer reads the name/e-mail cookie an identified link sets: "<visit id>.<secret>".
 func (s *server) identifiedViewer(r *http.Request, g *shareGrant) (shareViewer, bool) {
-	c, err := r.Cookie(shareCookieName(g.Token))
-	if err != nil {
-		return shareViewer{}, false
-	}
-	id, secret, ok := strings.Cut(c.Value, ".")
-	if !ok || len(secret) < 32 {
-		return shareViewer{}, false
-	}
-	var name, email, hash string
-	if s.db.QueryRow(r.Context(), `
-		SELECT coalesce(name,''), coalesce(email,''), coalesce(secret_hash,'') FROM public.share_link_visits
-		WHERE id::text=$1 AND token=$2 AND action='identify'`, id, g.Token).Scan(&name, &email, &hash) != nil {
-		return shareViewer{}, false
-	}
-	sum := sha256.Sum256([]byte(secret))
-	if subtle.ConstantTimeCompare([]byte(hex.EncodeToString(sum[:])), []byte(hash)) != 1 {
+	_, name, email, verified, ok := s.identifiedVisit(r, g)
+	if !ok || !verified {
 		return shareViewer{}, false
 	}
 	return shareViewer{Label: fmt.Sprintf("%s (%s)", name, email), Name: name, Email: email,
@@ -538,6 +555,9 @@ func (s *server) identifiedViewer(r *http.Request, g *shareGrant) (shareViewer, 
 // publicViewer decides a no-session request: public links by their own rights, identified links by
 // the cookie, restricted links never (the recipient signs in through the portal instead).
 func (s *server) publicViewer(r *http.Request, g *shareGrant) (shareViewer, string) {
+	if g.Access != shareAccessRestricted && !sharePasswordOK(r, g) {
+		return shareViewer{}, "password"
+	}
 	switch g.Access {
 	case shareAccessIdentified:
 		v, ok := s.identifiedViewer(r, g)
@@ -606,12 +626,12 @@ func (s *server) restrictedViewer(r *http.Request, p principal, tenant string, g
 }
 
 func (s *server) recordShareVisit(r *http.Request, g *shareGrant, action string, v shareViewer) {
-	_, _ = s.db.Exec(r.Context(), `
-		INSERT INTO public.share_link_visits (token, tenant, case_id, action, name, email, user_sub, org, ip, user_agent)
-		VALUES ($1,$2,$3,$4,nullif($5,''),nullif($6,''),nullif($7,''),nullif($8,''),$9,left($10,300))`,
-		g.Token, g.Tenant, g.CaseID, action, v.Name, v.Email, v.Sub, v.Org, clientIP(r), r.UserAgent())
-	if action == "view" {
-		_, _ = s.db.Exec(r.Context(), `UPDATE public.share_links SET views = views + 1 WHERE token=$1`, g.Token)
+	s.recordShareVisitDetail(r, g, action, v, "", "")
+	switch action {
+	case "view":
+		s.shareAlert(r, g, "opened", v, "")
+	case "download":
+		s.shareAlert(r, g, "downloaded", v, "")
 	}
 }
 
@@ -626,6 +646,15 @@ func (s *server) shareIdentify(w http.ResponseWriter, r *http.Request) {
 	g, err := s.peekShare(r, token)
 	if err != nil || g.Kind != "download" || g.Access != shareAccessIdentified {
 		http.Error(w, `{"error":"link expired or invalid"}`, http.StatusGone)
+		return
+	}
+	if !sharePasswordOK(r, g) {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "enter the link's password first", "need": "password"})
+		return
+	}
+	// A new code at most five times an hour per link and address.
+	if n, err := s.rds.incrExpire(s.cfg.RedisPrefix+":rl:sharecode:"+token[:16]+":"+clientIP(r), 3600); err == nil && n > 5 {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "too many codes asked for — wait an hour or contact the sender"})
 		return
 	}
 	var in struct {
@@ -648,18 +677,24 @@ func (s *server) shareIdentify(w http.ResponseWriter, r *http.Request) {
 	_, _ = rand.Read(secretB)
 	secret := hex.EncodeToString(secretB)
 	sum := sha256.Sum256([]byte(secret))
+	code := newShareCode()
 	var id string
 	if err := s.db.QueryRow(r.Context(), `
-		INSERT INTO public.share_link_visits (token, tenant, case_id, action, name, email, ip, user_agent, secret_hash)
-		VALUES ($1,$2,$3,'identify',$4,$5,$6,left($7,300),$8) RETURNING id::text`,
-		g.Token, g.Tenant, g.CaseID, in.Name, in.Email, clientIP(r), r.UserAgent(), hex.EncodeToString(sum[:])).Scan(&id); err != nil {
+		INSERT INTO public.share_link_visits (token, tenant, case_id, action, name, email, ip, user_agent, secret_hash, code_hash, code_expires)
+		VALUES ($1,$2,$3,'identify',$4,$5,$6,left($7,300),$8,$9,$10) RETURNING id::text`,
+		g.Token, g.Tenant, g.CaseID, in.Name, in.Email, clientIP(r), r.UserAgent(), hex.EncodeToString(sum[:]),
+		shareCodeHash(token, code), time.Now().Add(shareCodeTTL)).Scan(&id); err != nil {
 		http.Error(w, `{"error":"db"}`, http.StatusInternalServerError)
+		return
+	}
+	if err := s.emailShareCode(g, in.Name, in.Email, code, s.shareCaseNumber(r.Context(), g)); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "the code could not be e-mailed — check the address and try again"})
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: shareCookieName(token), Value: id + "." + secret, Path: "/api/share/" + token,
 		Expires: g.ExpiresAt, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
 	s.logActivity(r.Context(), g.Tenant, g.CaseID, "SHARE_IDENTIFY",
-		fmt.Sprintf("%s (%s) identified themselves to open a secure link", in.Name, in.Email))
+		fmt.Sprintf("%s (%s) asked to open a secure link; a one-time code was e-mailed to them", in.Name, in.Email))
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
@@ -699,7 +734,7 @@ func (s *server) shareDocs(ctx context.Context, g *shareGrant) ([]bundleDoc, str
 	q := fmt.Sprintf(`
 		SELECT d.id::text, d.object_key, coalesce(d.filename, ''), d.parts, coalesce(d.size_bytes,0), d.sealed, `+internalDocSQL+`
 		FROM tenant_%s.documents d WHERE `, tbl)
-	var row = s.db.QueryRow(ctx, q+`d.object_key=$1 AND d.case_id::text=$2`, key, g.CaseID)
+	var row = s.db.QueryRow(ctx, q+`(d.object_key=$1 OR d.id = (SELECT v.doc_id FROM public.document_versions v WHERE v.object_key=$1 LIMIT 1)) AND d.case_id::text=$2`, key, g.CaseID)
 	if key == "" {
 		row = s.db.QueryRow(ctx, q+`d.case_id=$1 AND NOT d.sealed AND NOT `+internalDocSQL+` ORDER BY d.created_at DESC LIMIT 1`, g.CaseID)
 	}
@@ -733,6 +768,18 @@ func (s *server) sharedDocBytes(r *http.Request, g *shareGrant, d bundleDoc, v s
 		return buf.Bytes(), nil
 	}
 	return applyWatermark(r.Context(), d.name, buf.Bytes(), watermarkText(v.Label, caseNumber, time.Now().Format("Jan 2, 2006")))
+}
+
+// sharedDocPlain reads one document whole, never stamped (the view-only pictures carry their own marks).
+func (s *server) sharedDocPlain(r *http.Request, g *shareGrant, d bundleDoc) ([]byte, error) {
+	if d.size > shareInlineMax {
+		return nil, errors.New("this document is too large to open here; ask your case coordinator for a download")
+	}
+	var buf bytes.Buffer
+	if err := s.writeDocPlaintext(r, g.Tenant, d.key, d.parts, &buf); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 // pickShareDoc finds ?doc=<id> among the link's documents (the only one when the link has one).
@@ -786,18 +833,31 @@ func (s *server) serveSharedView(w http.ResponseWriter, r *http.Request, g *shar
 	}
 	// View only: show page pictures, never the file itself (a browser's PDF viewer offers Download and Print).
 	if !v.CanDownload && strings.HasPrefix(ct, "application/pdf") {
-		pages, total, err := renderPDFPages(raw)
+		// Drawn from the unstamped file: the identity goes on every picture, tiled, with a trace code.
+		plain, err := s.sharedDocPlain(r, g, d)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+			return
+		}
+		caseNumber := s.shareCaseNumber(r.Context(), g)
+		trace := newTraceCode()
+		var identity []string
+		if g.Watermark {
+			identity = []string{v.Label, fmt.Sprintf("Case %s · %s UTC · IP %s", caseNumber, time.Now().UTC().Format("2 Jan 2006 15:04"), clientIP(r))}
+		}
+		pages, total, err := renderPDFPages(plain, func(im image.Image) image.Image { return stampViewerPage(im, identity, trace) })
 		if err != nil {
 			writeJSON(w, http.StatusBadGateway, map[string]any{"error": "the document could not be shown: " + err.Error()})
 			return
 		}
-		s.recordShareVisit(r, g, "view", v)
-		s.logActivity(r.Context(), g.Tenant, g.CaseID, "SHARE_VIEW", fmt.Sprintf("%q viewed (view only) through a secure link by %s", d.name, v.Label))
+		s.recordShareVisitDetail(r, g, "view", v, d.name, trace)
+		s.shareAlert(r, g, "opened", v, "")
+		s.logActivity(r.Context(), g.Tenant, g.CaseID, "SHARE_VIEW", fmt.Sprintf("%q viewed (view only, ref %s) through a secure link by %s", d.name, trace, v.Label))
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src data:; style-src 'unsafe-inline'; frame-ancestors 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self' "+strings.TrimRight(s.cfg.PortalBaseURL, "/")+"; frame-ancestors 'self'")
 		w.Header().Set("Cache-Control", "private, no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		_, _ = w.Write([]byte(viewOnlyPage(d.name, s.shareCaseNumber(r.Context(), g), pages, total)))
+		_, _ = w.Write([]byte(viewOnlyPage(d.name, caseNumber, pages, total, trace, strings.TrimRight(s.cfg.PortalBaseURL, "/")+"/api/share/event")))
 		return
 	}
 	s.recordShareVisit(r, g, "view", v)
@@ -941,7 +1001,10 @@ func (s *server) sharedInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	out := map[string]any{"case_number": s.shareCaseNumber(r.Context(), g), "documents": list, "can_view": v.CanView,
 		"can_download": v.CanDownload, "watermark": g.Watermark, "expires_at": g.ExpiresAt, "viewer": v.Label,
-		"downloads_left": g.MaxUses - g.Uses}
+		"downloads_left": g.MaxUses - g.Uses, "ask_approval": g.AskApproval}
+	if g.AskApproval {
+		out["my_decision"], out["my_comment"] = s.lastShareDecision(r.Context(), g.Token, v)
+	}
 	if err != nil {
 		out["error"] = err.Error()
 	}
@@ -968,6 +1031,10 @@ func (s *server) downloadLanding(r *http.Request, g *shareGrant, caseNumber stri
 	head := fmt.Sprintf(`<h1>Shared case documents</h1>
 		<p class="muted">Case <b>%s</b> · link open until %s</p>`, escHTML(caseNumber), g.ExpiresAt.Format("Jan 2, 2006"))
 	help := `<p class="fine">New to secure links? <a href="/api/share/help" target="_blank" rel="noopener">How to open a shared document</a> (one minute).</p>`
+	q := r.URL.Query()
+	if g.Access != shareAccessRestricted && !sharePasswordOK(r, g) {
+		return head + sharePasswordForm(g.Token, q.Get("pw") == "wrong") + help
+	}
 	switch g.Access {
 	case shareAccessRestricted:
 		return head + fmt.Sprintf(`
@@ -976,8 +1043,11 @@ func (s *server) downloadLanding(r *http.Request, g *shareGrant, caseNumber stri
 			<p class="muted">No account, or a "not shared with your account" message? Ask the person who sent you this link.</p>`, tok) + help
 	case shareAccessIdentified:
 		if _, ok := s.identifiedViewer(r, g); !ok {
+			if _, _, email, verified, ok := s.identifiedVisit(r, g); ok && !verified && q.Get("again") == "" {
+				return head + shareCodeForm(g.Token, email, q.Get("code")) + help
+			}
 			return head + fmt.Sprintf(`
-				<p>Before opening these documents, tell us who you are. Your name and e-mail are recorded on the case.</p>
+				<p>Before opening these documents, tell us who you are. We e-mail you a one-time code to confirm the address; your name and e-mail are recorded on the case.</p>
 				<form method="post" action="/api/share/%s/identify">
 				  <p><label>Full name<br><input name="name" required minlength="2" maxlength="120" autocomplete="name" style="width:100%%;padding:10px"></label></p>
 				  <p><label>E-mail<br><input name="email" type="email" required maxlength="200" autocomplete="email" style="width:100%%;padding:10px"></label></p>
@@ -1015,6 +1085,12 @@ func (s *server) downloadLanding(r *http.Request, g *shareGrant, caseNumber stri
 	}
 	if g.Watermark {
 		b.WriteString(`<p class="muted">Each copy is marked with who it was shared with, the case number and the date.</p>`)
+	}
+	if g.AskApproval && g.Access == shareAccessIdentified {
+		if v, ok := s.identifiedViewer(r, g); ok {
+			last, _ := s.lastShareDecision(r.Context(), g.Token, v)
+			b.WriteString(shareDecisionForm(g.Token, last, q.Get("decision")))
+		}
 	}
 	b.WriteString(`<p class="fine">Opening and downloading are recorded on the case.</p>`)
 	if g.Access == shareAccessPublic {

@@ -31,15 +31,17 @@ type shareGrant struct {
 	// Sharing controls (share_access.sql): who may open it and what they may do.
 	ID, Access, Label               string
 	CanView, CanDownload, Watermark bool
+	PasswordHash                    string // share_protect_20261222.sql
+	AskApproval                     bool
 }
 
 const shareGrantCols = `token, tenant, case_id, kind, coalesce(object_key,''), uses, max_uses, expires_at,
-	id::text, access, coalesce(label,''), can_view, can_download, watermark`
+	id::text, access, coalesce(label,''), can_view, can_download, watermark, coalesce(password_hash,''), ask_approval`
 
 func scanShareGrant(row interface{ Scan(...any) error }) (*shareGrant, error) {
 	var g shareGrant
 	if err := row.Scan(&g.Token, &g.Tenant, &g.CaseID, &g.Kind, &g.ObjectKey, &g.Uses, &g.MaxUses, &g.ExpiresAt,
-		&g.ID, &g.Access, &g.Label, &g.CanView, &g.CanDownload, &g.Watermark); err != nil {
+		&g.ID, &g.Access, &g.Label, &g.CanView, &g.CanDownload, &g.Watermark, &g.PasswordHash, &g.AskApproval); err != nil {
 		return nil, err
 	}
 	return &g, nil
@@ -290,9 +292,12 @@ func (s *server) shareView(w http.ResponseWriter, r *http.Request) {
 }
 
 func shareNeedsMore(w http.ResponseWriter, need string) {
-	msg := "enter your name and e-mail on the link's page first"
-	if need == "sign-in" {
+	msg := "enter your name and e-mail on the link's page, then the code we e-mail you"
+	switch need {
+	case "sign-in":
 		msg = "this link is for signed-in users only — open it and choose Sign in"
+	case "password":
+		msg = "this link is protected with a password — open it and enter the password"
 	}
 	writeJSON(w, http.StatusForbidden, map[string]any{"error": msg, "need": need})
 }
