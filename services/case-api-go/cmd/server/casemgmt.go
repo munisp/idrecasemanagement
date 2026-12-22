@@ -516,6 +516,7 @@ func (s *server) autoChecklist(r *http.Request, tenant, caseID string) {
 			WHERE tenant=$1 AND case_id=$2 AND item=$3 AND NOT done`,
 			tenant, caseID, rule.item, "auto: evidence in platform records")
 	}
+	s.autoProgramChecklist(r, tenant, caseID)
 }
 
 // maybeAdvanceStatus moves a case forward when platform facts say so —
