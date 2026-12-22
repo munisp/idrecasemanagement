@@ -33,15 +33,16 @@ type shareGrant struct {
 	CanView, CanDownload, Watermark bool
 	PasswordHash                    string // share_protect_20261222.sql
 	AskApproval                     bool
+	AllowedEmails                   []string // mail_link_settings_20261222.sql: a message's recipients only
 }
 
 const shareGrantCols = `token, tenant, case_id, kind, coalesce(object_key,''), uses, max_uses, expires_at,
-	id::text, access, coalesce(label,''), can_view, can_download, watermark, coalesce(password_hash,''), ask_approval`
+	id::text, access, coalesce(label,''), can_view, can_download, watermark, coalesce(password_hash,''), ask_approval, coalesce(allowed_emails,'{}')`
 
 func scanShareGrant(row interface{ Scan(...any) error }) (*shareGrant, error) {
 	var g shareGrant
 	if err := row.Scan(&g.Token, &g.Tenant, &g.CaseID, &g.Kind, &g.ObjectKey, &g.Uses, &g.MaxUses, &g.ExpiresAt,
-		&g.ID, &g.Access, &g.Label, &g.CanView, &g.CanDownload, &g.Watermark, &g.PasswordHash, &g.AskApproval); err != nil {
+		&g.ID, &g.Access, &g.Label, &g.CanView, &g.CanDownload, &g.Watermark, &g.PasswordHash, &g.AskApproval, &g.AllowedEmails); err != nil {
 		return nil, err
 	}
 	return &g, nil

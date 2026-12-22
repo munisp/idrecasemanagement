@@ -312,6 +312,10 @@ func (s *server) draftCorrespondence(w http.ResponseWriter, r *http.Request) {
 		RfiTo        string            `json:"rfi_to"`        // "provider"|"plan" -- only used when template=="rfi"
 		AutoShare    bool              `json:"auto_share"`    // mint an upload link and embed it (G9, no copy-paste)
 		AutoDownload bool              `json:"auto_download"` // mint a download link for case documents and embed it
+		// Documents picked on the send form: each goes out as a secure link (never an attachment), protected by
+		// LinkSettings, or by the office's default for links in letters and e-mails when it is not given.
+		DocIDs       []string      `json:"doc_ids"`
+		LinkSettings *mailLinkOpts `json:"link_settings"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Template == "" {
 		http.Error(w, `{"error":"template required"}`, http.StatusBadRequest)
@@ -391,6 +395,43 @@ func (s *server) draftCorrespondence(w http.ResponseWriter, r *http.Request) {
 			body += "\n\nSecure upload link: " + link
 		}
 	}
+	// How any document link in this message is protected: the sender's choice, else the office's default.
+	linkOpts := s.officeMailLink(r, tenant)
+	if in.LinkSettings != nil {
+		o, msg := normalizeMailLink(*in.LinkSettings)
+		if msg != "" {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": msg})
+			return
+		}
+		linkOpts = o
+	}
+	recipients := append(append([]string{}, in.To...), in.CC...)
+	if len(in.DocIDs) > 20 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "share at most 20 documents in one message"})
+		return
+	}
+	var docLinks []string
+	for _, id := range in.DocIDs {
+		var key, fn string
+		var sealed, internal bool
+		if err := s.db.QueryRow(r.Context(), fmt.Sprintf(`
+			SELECT d.object_key, coalesce(d.filename,'document'), d.sealed, `+internalDocSQL+`
+			FROM tenant_%s.documents d WHERE d.id::text=$1 AND d.case_id::text=$2 AND d.scan_status<>'BLOCKED'`,
+			sanitizeTenant(tenant)), id, caseID).Scan(&key, &fn, &sealed, &internal); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "a picked document is not on this case"})
+			return
+		}
+		if sealed || internal {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": fn + " is sealed or internal and is never shared outside the review team"})
+			return
+		}
+		l, err := s.mintMailLink(r, tenant, caseID, key, linkOpts, recipients)
+		if err != nil {
+			http.Error(w, `{"error":"db"}`, http.StatusInternalServerError)
+			return
+		}
+		docLinks = append(docLinks, "- "+fn+": "+l)
+	}
 	// Auto-download (G9): {download_link} pins a download link to the case's
 	// latest generated document (determination letter, notice) — the sender
 	// never hunts the document panel for a URL.
@@ -408,7 +449,9 @@ func (s *server) draftCorrespondence(w http.ResponseWriter, r *http.Request) {
 		}
 		link := ""
 		if objectKey != "" {
-			link = s.autoShareLink(r, tenant, caseID, "download", objectKey)
+			if l, err := s.mintMailLink(r, tenant, caseID, objectKey, linkOpts, recipients); err == nil {
+				link = l
+			}
 		}
 		if strings.Contains(body, "{download_link}") {
 			if link != "" {
@@ -420,6 +463,10 @@ func (s *server) draftCorrespondence(w http.ResponseWriter, r *http.Request) {
 		} else if link != "" {
 			body += "\n\nSecure document download link: " + link
 		}
+	}
+	if len(docLinks) > 0 {
+		body += "\n\nDocuments shared with you by secure link (no attachment):\n" + strings.Join(docLinks, "\n") +
+			"\nEach link " + mailLinkWords(linkOpts) + "."
 	}
 	// append share links (G9) when requested
 	if len(in.ShareTokens) > 0 {
@@ -1352,6 +1399,11 @@ func (s *server) listCorrespondence(w http.ResponseWriter, r *http.Request) {
 // sender never has to pre-create and paste a link. Failure is soft: the
 // placeholder degrades to the relative path rather than failing the draft.
 func (s *server) autoShareLink(r *http.Request, tenant, caseID, kind, objectKey string) string {
+	if kind == "download" { // protected as the office set links in letters and e-mails
+		if l, err := s.mintMailLink(r, tenant, caseID, objectKey, s.officeMailLink(r, tenant), nil); err == nil {
+			return l
+		}
+	}
 	buf := make([]byte, 24)
 	if _, err := rand.Read(buf); err != nil {
 		return "/s/"
