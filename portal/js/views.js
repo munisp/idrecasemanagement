@@ -956,37 +956,61 @@ const Views = (() => {
     catch (e) { UI.toast(e.message, { kind: "warn", duration: 8000 }); }
   }
 
-  // Fraud, waste and abuse: anyone on the case can raise it; the PM assigns
-  // an independent reviewer and records the outcome.
+  // Fraud, waste and abuse (fwa_flow.go): anyone on the case raises it (PMs are alerted and e-mailed); the PM picks an
+  // independent Nurse Reviewer / Physician; that reviewer records whether they concur; with their concurrence the PM
+  // refers the case and idre e-mails the agency with a secure link to the documents.
   const FWA_LABEL = { REPORTED: "Reported — awaiting the PM", UNDER_REVIEW: "With the independent reviewer",
     REFERRED_TO_AGENCY: "Referred to the agency", NOT_SUBSTANTIATED: "Reviewed — not substantiated" };
   function sopFwaHtml(id, c) {
     if (!App.feature("fwa_review")) return ""; // turned off by a tenant admin (Feature toggles)
     const f = (c.details && c.details.fwa) || {};
     const isPM = can("PM", "FEDERAL_ADMIN", "PLATFORM_ADMIN");
+    const me = (Auth.claims() || {}).sub || "";
     const open = f.status === "REPORTED" || f.status === "UNDER_REVIEW";
+    const reviewed = typeof f.reviewer_agrees === "boolean";
     let body = f.status ? `<p><b>${esc(FWA_LABEL[f.status] || f.status)}</b></p>
       <p class="muted">Reason: ${esc(f.reason || "—")} — ${esc(f.reported_by || "")}, ${fmtDate(f.reported_at)}
       ${f.reviewer ? `<br/>Independent reviewer: <b>${esc(f.reviewer)}</b> (assigned by ${esc(f.assigned_by || "")})` : ""}
-      ${f.summary ? `<br/>Findings: ${esc(f.summary)} — ${esc(f.concluded_by || "")}, ${fmtDate(f.concluded_at)}` : ""}</p>` : "";
+      ${reviewed ? `<br/>Reviewer ${f.reviewer_agrees ? "<b>concurs</b>" : "<b>does not concur</b>"}: ${esc(f.reviewer_findings || "")} — ${fmtDate(f.reviewed_at)}` : ""}
+      ${f.summary ? `<br/>Outcome: ${esc(f.summary)} — ${esc(f.concluded_by || "")}, ${fmtDate(f.concluded_at)}` : ""}
+      ${f.referred_to ? `<br/>Referral e-mailed to ${esc(f.referred_to)} on ${fmtDate(f.referred_at)}, with a secure link to the case documents` : ""}</p>` : "";
     if (!open) body += `<form class="inline-form" onsubmit="event.preventDefault(); Views.fwaAct('${id}','report',this)">
       <input name="reason" required placeholder="why you suspect fraud, waste or abuse" style="flex:1;min-width:260px" />
       <button class="mini">Report to the PM</button></form>`;
-    if (isPM && open) body += `<form class="inline-form" onsubmit="event.preventDefault(); Views.fwaAct('${id}','assign',this)">
-      <input name="reviewer" required placeholder="independent reviewer (medical expertise)" value="${esc(f.reviewer || "")}" />
-      <button class="mini">${f.reviewer ? "Change reviewer" : "Assign reviewer"}</button></form>`;
-    if (isPM && f.status === "UNDER_REVIEW") body += `<form class="inline-form" onsubmit="event.preventDefault(); Views.fwaAct('${id}','conclude',this)">
-      <select name="agree" required><option value="">outcome…</option><option value="true">Admin agrees — refer to the agency</option><option value="false">Not substantiated</option></select>
-      <input name="summary" required placeholder="findings and summary" style="flex:1;min-width:260px" /><button class="mini">Record outcome</button></form>`;
+    if (isPM && open) {
+      body += `<form class="inline-form" onsubmit="event.preventDefault(); Views.fwaAct('${id}','assign',this)">
+        <select name="reviewer" required data-fwa-reviewers="${esc(id)}" style="min-width:260px"><option value="">Loading the medical staff…</option></select>
+        <button class="mini">${f.reviewer ? "Change reviewer" : "Assign reviewer"}</button></form>`;
+      setTimeout(() => fwaReviewerOptions(id, f.reviewer_id || ""), 0);
+    }
+    if (f.status === "UNDER_REVIEW" && f.reviewer_id && f.reviewer_id === me) body += `<form class="inline-form" onsubmit="event.preventDefault(); Views.fwaAct('${id}','opinion',this)">
+      <select name="agree" required><option value="">your review…</option><option value="true">I concur: possible fraud, waste or abuse</option><option value="false">I do not concur</option></select>
+      <input name="summary" required minlength="10" placeholder="your findings" style="flex:1;min-width:260px" /><button class="mini">Record my review</button></form>`;
+    if (isPM && f.status === "UNDER_REVIEW") {
+      if (f.reviewer_id && !reviewed) body += `<p class="muted">Waiting for ${esc(f.reviewer)} to record their review before the outcome can be recorded.</p>`;
+      else body += `<form class="inline-form" onsubmit="event.preventDefault(); Views.fwaAct('${id}','conclude',this)">
+        <select name="agree" required><option value="">outcome…</option>${!f.reviewer_id || f.reviewer_agrees ? `<option value="true">Refer to FL AHCA (e-mails the agency)</option>` : ""}<option value="false">Not substantiated</option></select>
+        <input name="summary" required placeholder="your summary" style="flex:1;min-width:260px" /><button class="mini">Record outcome</button></form>`;
+    }
     return `<details class="prog-sec" ${open ? "open" : ""}><summary>Fraud, waste or abuse${open ? " — review open" : ""}</summary>
-      <p class="muted">Any staff member who suspects fraud, waste or abuse records the reason here; it goes to the PM, who assigns an independent reviewer. Disputes of $1,000,000 or more are raised automatically.</p>${body}</details>`;
+      <p class="muted">Any staff member who suspects fraud, waste or abuse records why here; every PM is alerted and e-mailed. The PM assigns an independent Nurse Reviewer or Physician, who records whether they concur. If they do, the PM refers the case and idre e-mails the agency with a secure link to the documents. Disputes of $1,000,000 or more are raised automatically.</p>${body}</details>`;
+  }
+  async function fwaReviewerOptions(id, current) {
+    const sel = document.querySelector(`select[data-fwa-reviewers="${CSS.escape(id)}"]`);
+    if (!sel) return;
+    try {
+      const list = (await Api.program.fwaReviewers(id)).reviewers || [];
+      sel.innerHTML = `<option value="">${list.length ? "independent reviewer (medical)…" : "no Nurse Reviewer or Physician in this program"}</option>` +
+        list.map((r) => `<option value="${esc(r.id)}" ${r.independent ? "" : "disabled"} ${r.id === current ? "selected" : ""}>${esc(r.username)}${r.independent ? "" : ` — ${esc(r.why)}`}</option>`).join("");
+    } catch (e) { sel.innerHTML = `<option value="">${esc(e.message)}</option>`; }
   }
   async function fwaAct(id, action, form) {
     const body = { action };
     if (action === "report") body.reason = form.reason.value;
     if (action === "assign") body.reviewer = form.reviewer.value;
-    if (action === "conclude") { body.agree = form.agree.value === "true"; body.summary = form.summary.value; }
-    try { await Api.program.fwa(id, body); UI.toast("Recorded"); App.rerender(); }
+    if (action === "conclude" || action === "opinion") { body.agree = form.agree.value === "true"; body.summary = form.summary.value; }
+    if (action === "conclude" && body.agree && !(await UI.confirm("Refer this case to FL AHCA?", "idre e-mails the agency the reason, the reviewer's findings and your summary, with a secure link to the case documents.", "Refer and send"))) return;
+    try { await Api.program.fwa(id, body); UI.toast(action === "conclude" && body.agree ? "Referred: the agency was e-mailed" : "Recorded"); App.rerender(); }
     catch (e) { UI.toast(e.message, { kind: "warn", duration: 8000 }); }
   }
   // What the case's AOR / staff authorization letters name, beside who filed it (GET .../aor-check).
@@ -2824,7 +2848,7 @@ const Views = (() => {
     payment_lock: ["Freeze a case until its fee is paid", "A case awaiting its initial fee allows only correspondence. Off: staff can work it before payment."],
     ineligible_lock: ["Freeze an ineligible case", "A case found ineligible allows only correspondence until a new eligibility review. Off: staff can keep working it."],
     large_volume_policy: ["Large Volume Claim Disputes Policy", "When a dispute reaches 100 claims, the filing party is emailed a link to the office's Large Volume Claim Disputes Policy, once per case. Off: nothing is sent."],
-    fwa_review: ["Fraud, waste or abuse review", "Staff can report suspected fraud, waste or abuse on a case; the PM assigns an independent reviewer and records the outcome. Disputes of $1,000,000 or more are flagged automatically. Off: the section is hidden and nothing is flagged (large disputes are still escalated to the PM)."],
+    fwa_review: ["Fraud, waste or abuse review", "Staff can report suspected fraud, waste or abuse on a case (PMs are alerted and e-mailed); the PM assigns an independent Nurse Reviewer or Physician, who records whether they concur; with their concurrence the PM refers the case and the agency is e-mailed. Disputes of $1,000,000 or more are flagged automatically. Off: the section is hidden and nothing is flagged (large disputes are still escalated to the PM)."],
     // Client feedback 2026-12-19 (Capitol Bridge): each off until turned on.
     override_approval: ["Override approval by Legal and Operations", "An override of an ineligible result to Eligible waits until the Attorney (Legal) and the PM (Operations) both approve it."],
     checklist_required: ["Validation before moving on", "The Eligibility checklist must be complete, and the Dispute Summary written, before the case goes further."],

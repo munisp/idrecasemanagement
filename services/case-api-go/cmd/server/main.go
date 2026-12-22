@@ -919,9 +919,10 @@ func main() {
 		r.Put("/fee-estimate-settings", s.putFeeEstimateSettings)
 		r.Get("/template-variables", s.getTemplateVariables) // the office's values and its own {variables}
 		r.Put("/template-variables", s.putTemplateVariables)
-		r.Post("/cases/{caseId}/fwa", s.fwaAction)           // fraud/waste/abuse: report, assign reviewer, conclude
-		r.Put("/program/contract-dates", s.setContractDates) // admin: contract execution/effective/end dates
-		r.Get("/program/system-mail", s.getSystemMail)       // the program's own address, or its company Outlook (system_mailbox.go)
+		r.Get("/cases/{caseId}/fwa/reviewers", s.fwaReviewers) // the PM's pick list of independent medical reviewers
+		r.Post("/cases/{caseId}/fwa", s.fwaAction)             // fraud/waste/abuse: report, assign reviewer, conclude
+		r.Put("/program/contract-dates", s.setContractDates)   // admin: contract execution/effective/end dates
+		r.Get("/program/system-mail", s.getSystemMail)         // the program's own address, or its company Outlook (system_mailbox.go)
 		r.Put("/program/system-mail", s.setSystemMail)
 		r.Get("/program/recipients", s.getCorrespondenceRecipients) // agency contacts + PM copy addresses
 		r.Put("/program/recipients", s.setCorrespondenceRecipients) // admin
@@ -1089,11 +1090,11 @@ func main() {
 		r.Delete("/company-outlook", s.companyOutlookDisconnect) // tenant-wide mail journal (IN+OUT, incl. pre-case and unmatched)
 		r.Post("/cases/{caseId}/share-links", s.createShareLink) // tokenized upload/download (G9); access, rights, expiry, watermark
 		r.Get("/cases/{caseId}/share-links", s.listShareLinks)
-		r.Patch("/cases/{caseId}/share-links/{linkId}", s.updateShareLink)        // change the expiry
-		r.Post("/cases/{caseId}/share-links/{linkId}/revoke", s.revokeShareLink)  // turn a link off now
-		r.Get("/cases/{caseId}/share-links/{linkId}/visits", s.listShareVisits)   // who opened it
-		r.Get("/cases/{caseId}/share-orgs", s.getCaseShareOrgs)                   // the TPAs / health plans a link can name
-		r.Get("/shared/{token}", s.sharedInfo)                                     // a restricted link, opened signed in
+		r.Patch("/cases/{caseId}/share-links/{linkId}", s.updateShareLink)       // change the expiry
+		r.Post("/cases/{caseId}/share-links/{linkId}/revoke", s.revokeShareLink) // turn a link off now
+		r.Get("/cases/{caseId}/share-links/{linkId}/visits", s.listShareVisits)  // who opened it
+		r.Get("/cases/{caseId}/share-orgs", s.getCaseShareOrgs)                  // the TPAs / health plans a link can name
+		r.Get("/shared/{token}", s.sharedInfo)                                   // a restricted link, opened signed in
 		r.Get("/shared/{token}/view", s.sharedView)
 		r.Get("/shared/{token}/download", s.sharedDownload)
 		r.Post("/shared/{token}/decision", s.sharedDecision) // approve / request changes (signed-in recipients)
@@ -1226,8 +1227,8 @@ func main() {
 	r.Head("/api/share/{token}/uploads/{uploadId}", s.shareUploadOffset) // resume probe
 	r.Patch("/api/share/{token}/uploads/{uploadId}", s.shareUploadChunk) // next chunk
 	r.Post("/api/share/{token}/uploads/{uploadId}/complete", s.shareCompleteUpload)
-	r.Get("/api/share/{token}/download", s.shareDownload) // Range/resume supported
-	r.Get("/api/share/{token}/view", s.shareView)         // shown in the browser, no use spent
+	r.Get("/api/share/{token}/download", s.shareDownload)  // Range/resume supported
+	r.Get("/api/share/{token}/view", s.shareView)          // shown in the browser, no use spent
 	r.Post("/api/share/{token}/identify", s.shareIdentify) // identified links: name + e-mail first
 	r.Post("/api/share/{token}/verify", s.shareVerify)     // ... then the one-time code e-mailed to them
 	r.Post("/api/share/{token}/password", s.sharePassword) // a link's password
