@@ -16,7 +16,7 @@ func TestRecommendNextAction(t *testing.T) {
 		{"duplicate clinical overlap", nextActionInput{Status: "OPEN", HasOverlaps: true}, "review_duplicates"},
 		{"offer window with decider", nextActionInput{Status: "OFFER_WINDOW_OPEN", OfferWindowOpen: true, CanDecide: true}, "submit_offer"},
 		{"offer window without decider falls through", nextActionInput{Status: "OFFER_WINDOW_OPEN", OfferWindowOpen: true}, "review_case"},
-		{"checklist before negotiation", nextActionInput{Status: "OPEN_NEGOTIATION", ChecklistDue: 2}, "clear_checklist"},
+		{"open checklist items no longer suggested", nextActionInput{Status: "OPEN_NEGOTIATION", ChecklistDue: 2}, "log_negotiation"},
 		{"negotiation logging", nextActionInput{Status: "OPEN_NEGOTIATION"}, "log_negotiation"},
 		{"fresh case triage", nextActionInput{Status: "INITIATED"}, "triage"},
 		{"default", nextActionInput{Status: "PAID"}, "review_case"},

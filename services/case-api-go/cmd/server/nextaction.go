@@ -54,7 +54,6 @@ var nextActionPriors = map[string]float64{
 	"review_documents":      0.8,
 	"review_duplicates":     0.75,
 	"submit_offer":          0.85,
-	"clear_checklist":       0.65,
 	"log_negotiation":       0.6,
 	"triage":                0.7,
 	"review_case":           0.4,
@@ -102,9 +101,7 @@ func recommendNextActionWith(in nextActionInput, caseID string, priors map[strin
 	case in.OfferWindowOpen && in.CanDecide:
 		return nextAction{"submit_offer", "Submit sealed offer", "#/cases/" + caseID + "/offers",
 			"The offer window is open — the deadline is statutory", prior("submit_offer")}
-	case in.ChecklistDue > 0:
-		return nextAction{"clear_checklist", "Complete checklist items", "#/cases/" + caseID + "#checklist",
-			"Open checklist items gate the next status transition", prior("clear_checklist")}
+	// (No "Complete checklist items" suggestion: the SOP checklist no longer holds a case; its steps do.)
 	case strings.Contains(in.Status, "OPEN_NEGOTIATION"):
 		return nextAction{"log_negotiation", "Log negotiation activity", "#/cases/" + caseID + "#correspondence",
 			"Open negotiation is running — record outreach so the clock and the record agree", prior("log_negotiation")}

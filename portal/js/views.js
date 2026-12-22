@@ -2851,7 +2851,7 @@ const Views = (() => {
     fwa_review: ["Fraud, waste or abuse review", "Staff can report suspected fraud, waste or abuse on a case (PMs are alerted and e-mailed); the PM assigns an independent Nurse Reviewer or Physician, who records whether they concur; with their concurrence the PM refers the case and the agency is e-mailed. Disputes of $1,000,000 or more are flagged automatically. Off: the section is hidden and nothing is flagged (large disputes are still escalated to the PM)."],
     // Client feedback 2026-12-19 (Capitol Bridge): each off until turned on.
     override_approval: ["Override approval by Legal and Operations", "An override of an ineligible result to Eligible waits until the Attorney (Legal) and the PM (Operations) both approve it."],
-    checklist_required: ["Validation before moving on", "The Eligibility checklist must be complete, and the Dispute Summary written, before the case goes further."],
+    checklist_required: ["Validation before moving on", "The case information / Dispute Summary must be recorded before the case goes further."],
     coder_when_needed: ["Coder only when needed", "The Admin writes the Dispute Summary; the Coder is brought in only when the AOR may be missing or a coding review is needed. A medical-only dispute has no coding review."],
     estimate_by_coder: ["Cost estimate by the Coder", "The Coder is told when an estimate is requested, confirms it, prepares and drafts it, and gets revisions back."],
     nurse_finalizes: ["Nurse finalizes medical decisions", "After a medical review, the Nurse Reviewer's approval finalizes the decision letter for QA (no Attorney step)."],
@@ -3170,19 +3170,7 @@ const Views = (() => {
           .catch(() => { const b = document.getElementById("copilot"); if (b) b.innerHTML = copilotCard(null, null, id); });
         copilotLoadBatches(id);
       }
-      const stages = {};
-      checklist.forEach((i) => { (stages[i.stage] = stages[i.stage] || []).push(i); });
-      const STAGE_ORDER = ["INTAKE", "ELIGIBILITY", "PROVIDER_PERMISSION", "PLAN_NOTIFICATION", "DETERMINATION", "PAYMENT"];
-      const stageRank = (x) => (STAGE_ORDER.indexOf(x) < 0 ? 99 : STAGE_ORDER.indexOf(x));
-      const mayTick = (i) => (i.owner_role ? i.can_check : can("CASE_MANAGER", "ARBITRATOR", "FEDERAL_ADMIN"));
-      if (checklist.length) {
-        const done = checklist.filter((i) => i.done).length;
-        P.review += `<details class="prog-sec" id="case-checklist"><summary>SOP checklist <span class="muted">— ${done} of ${checklist.length} done</span></summary>` +
-          Object.entries(stages).sort((x, y) => stageRank(x[0]) - stageRank(y[0])).map(([stage, items]) =>
-            `<h4>${esc(stage.charAt(0) + stage.slice(1).toLowerCase().replace(/_/g, " "))}</h4><ul class="checklist">` + items.map((i) =>
-              `<li>${i.done ? "✅" : (mayTick(i) ? `<button class="mini" onclick="Views.check('${i.id}')">Done</button>` : "⬜")}
-                ${esc(i.item)}${i.owner ? ` <span class="chip">${esc(i.owner)}</span>` : ""}${i.done_by ? ` <span class="muted">(${esc(i.done_by_name || i.done_by)})</span>` : ""}</li>`).join("") + `</ul>`).join("") + `</details>`;
-      }
+      // The SOP checklist is no longer shown: the case's steps (the workflow card and All steps) are what people follow.
 
       // ---- Billing: money on this dispute and the time spent on it ----
       if (can("CASE_MANAGER", "PM", "FINANCE", "STATE_AUDITOR", "FEDERAL_ADMIN", "PLATFORM_ADMIN")) {
