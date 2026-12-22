@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -31,10 +32,11 @@ type progCheckFacts struct {
 // with the same inputs the automatic eligibility review uses.
 type eligibilityFacts struct {
 	in         eligibilityInput
-	missing    []string // rule inputs the engine could not find
-	invalid    string   // a date read wrong ("" = fine)
-	unsure     []string // document conflicts or inferred inputs: a person decides
-	reasons    []string // every reason the dispute fails on
+	missing    []string         // rule inputs the engine could not find
+	invalid    string           // a date read wrong ("" = fine)
+	conflicts  map[string][]any // field -> what an analyzed document says instead (details.eligibility_conflicts)
+	inferred   bool             // the provider type was worked out, not read: a person confirms it
+	reasons    []string         // every reason the dispute fails on
 	evidence   map[string]any
 	filedByRep bool // a TPA filed for the provider: its authorization (AOR) is a person's call
 	proofDoc   bool // an analyzed remittance advice or determination letter is on the case
@@ -46,9 +48,47 @@ type progCheckRule struct {
 	test   func(f progCheckFacts) (ok bool, why string)
 }
 
-// engineSure: the engine had everything it needs and nothing about its inputs is in doubt.
+// engineSure: the engine had everything it needs. Doubts about single inputs are weighed by each rule.
 func engineSure(e *eligibilityFacts) bool {
-	return e != nil && len(e.missing) == 0 && e.invalid == "" && len(e.unsure) == 0
+	return e != nil && len(e.missing) == 0 && e.invalid == ""
+}
+
+// amountDoubtClears: a document that disagrees on the disputed amount still leaves the threshold met when
+// every amount it states clears it too (an EOB read as one claim's figure on a three-claim dispute).
+func amountDoubtClears(e *eligibilityFacts, min int64) bool {
+	for _, v := range e.conflicts["disputed_amount_cents"] {
+		n, ok := v.(float64)
+		if !ok || int64(n) < min {
+			return false
+		}
+	}
+	return true
+}
+
+// conflictOn: a document disagrees on a field whose name has one of these parts.
+func conflictOn(e *eligibilityFacts, parts ...string) bool {
+	for field := range e.conflicts {
+		for _, p := range parts {
+			if strings.Contains(field, p) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func thresholdMet(e *eligibilityFacts) (bool, int64) {
+	if !engineSure(e) || e.inferred || e.evidence["threshold_min_cents"] == nil ||
+		hasReason(e, "below_threshold", "unrecognized_provider_type") || conflictOn(e, "provider_type", "contracted") {
+		return false, 0
+	}
+	min, _ := e.evidence["threshold_min_cents"].(int64)
+	return amountDoubtClears(e, min), min
+}
+
+func windowMet(e *eligibilityFacts) bool {
+	return engineSure(e) && e.evidence["filing_deadline"] != nil && !hasReason(e, "over_filing_window") &&
+		!conflictOn(e, "determination", "filed")
 }
 
 func hasReason(e *eligibilityFacts, r ...string) bool {
@@ -76,16 +116,16 @@ var progCheckRules = []progCheckRule{
 	// ELIGIBILITY: from the eligibility engine
 	{"meets threshold", func(f progCheckFacts) (bool, string) {
 		e := f.elig
-		if !engineSure(e) || e.evidence["threshold_min_cents"] == nil || hasReason(e, "below_threshold", "unrecognized_provider_type") {
+		ok, min := thresholdMet(e)
+		if !ok {
 			return false, ""
 		}
-		min, _ := e.evidence["threshold_min_cents"].(int64)
 		return true, fmt.Sprintf("eligibility engine: %s disputed, threshold %s for %s",
 			centsUSD(e.in.DisputedAmountCents), centsUSD(min), e.in.ProviderType)
 	}},
 	{"filing window not expired", func(f progCheckFacts) (bool, string) {
 		e := f.elig
-		if !engineSure(e) || e.evidence["filing_deadline"] == nil || hasReason(e, "over_filing_window") {
+		if !windowMet(e) {
 			return false, ""
 		}
 		return true, fmt.Sprintf("eligibility engine: filed %v, deadline %v (final determination %s)",
@@ -117,6 +157,15 @@ var progCheckRules = []progCheckRule{
 		e := f.elig
 		if !engineSure(e) || len(e.reasons) > 0 {
 			return false, ""
+		}
+		// Every input it decided on is beyond doubt: the threshold and the window, and no other field disputed.
+		if ok, _ := thresholdMet(e); !ok || !windowMet(e) {
+			return false, ""
+		}
+		for field := range e.conflicts {
+			if field != "disputed_amount_cents" {
+				return false, ""
+			}
 		}
 		return true, "eligibility engine: no ineligibility reason applies"
 	}},
@@ -213,15 +262,27 @@ func (s *server) autoProgramChecklist(r *http.Request, tenant, caseID string) {
 		tenant, caseID).Scan(&f.feePaid)
 	_ = s.db.QueryRow(ctx, `SELECT
 		  EXISTS(SELECT 1 FROM public.correspondence_log WHERE tenant=$1 AND case_id=$2 AND direction='OUT'
-		         AND template IN ('plan_notification','respondent_notice') AND delivery_status='SENT'),
+		         AND template IN ('plan_notification','respondent_notice') AND delivery_status NOT IN ('FAILED','REJECTED','BOUNCED')),
 		  EXISTS(SELECT 1 FROM public.correspondence_log WHERE tenant=$1 AND case_id=$2 AND direction='OUT'
-		         AND template='estimate_cost' AND delivery_status='SENT')`,
+		         AND template='estimate_cost' AND delivery_status NOT IN ('FAILED','REJECTED','BOUNCED'))`,
 		tenant, caseID).Scan(&f.planNotified, &f.estimateSent)
 
 	if in, err := s.deriveEligibilityInput(r, tenant, caseID); err == nil {
 		e := &eligibilityFacts{in: in, invalid: invalidEligibilityInput(in), missing: missingEligibilityInputs(cfg, in)}
 		_, e.reasons, e.evidence = evalEligibilityAll(cfg, in)
-		e.unsure = append(s.eligibilityConflicts(r, tenant, caseID), s.inferredInputs(r, tenant, caseID)...)
+		e.inferred = len(s.inferredInputs(r, tenant, caseID)) > 0
+		if raw, err := json.Marshal(details["eligibility_conflicts"]); err == nil {
+			var cs []struct {
+				Field string `json:"field"`
+				Doc   any    `json:"document_value"`
+			}
+			if json.Unmarshal(raw, &cs) == nil {
+				e.conflicts = map[string][]any{}
+				for _, c := range cs {
+					e.conflicts[c.Field] = append(e.conflicts[c.Field], c.Doc)
+				}
+			}
+		}
 		e.filedByRep = str("filed_by_tpa") != ""
 		_ = s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM public.doc_analysis WHERE tenant=$1 AND case_id=$2
 			AND status LIKE 'ANALYZED%' AND doc_type IN ('eob','determination_letter'))`, tenant, caseID).Scan(&e.proofDoc)
