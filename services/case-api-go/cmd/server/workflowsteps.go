@@ -72,7 +72,6 @@ type wfFacts struct {
 	Reviewers        []wfReviewer    // further reviewers named on the case (SOP step 10, review_team.go)
 	// Client feedback 2026-12-19: the tenant's choices (features.go, all off by default) and what they read.
 	Opts                 wfOpts
-	EligChecklistOpen    int    // open items of the ELIGIBILITY stage checklist
 	SummaryReviewType    string // coding | medical | both, as the Dispute Summary records it
 	SummaryNeedsCoder    bool   // the Admin's Dispute Summary asks for the Coder (a missing AOR or a coding review)
 	SummaryCoderVerified bool   // the Coder verified the Dispute Summary
@@ -260,11 +259,8 @@ func buildWorkflowSteps(f wfFacts) []wfStep {
 		closing = true
 	default:
 		opt := f.Opts
-		// Client feedback 2026-12-19 #1: the Eligibility checklist (the validation sheets) is done before anything else.
-		if opt.ChecklistRequired {
-			add("elig_checklist", "Complete the Eligibility checklist", "CASE_MANAGER", "checklist:ELIGIBILITY", f.EligChecklistOpen == 0,
-				"Tick every item of the Eligibility checklist (SOP checklist on this page); the case goes on once all are done.")
-		}
+		// The Eligibility checklist step was removed (2026-12-22): the case follows its steps, and the checklist only
+		// repeated them. The Dispute Summary / case information gate below still applies with checklist_required.
 		// The Dispute Summary follows the eligibility review, and is only owed on a dispute that is going forward.
 		// By default it is the Coder's; with "coder when needed" the Admin writes it and the Coder joins only for a
 		// missing AOR or a coding review (client feedback 2026-12-19 #2), checking what the Admin recorded.
@@ -657,10 +653,6 @@ func (s *server) workflowFacts(ctx context.Context, tenant, caseID string) (wfFa
 	f.Opts = wfOpts{ChecklistRequired: on("checklist_required"), CoderWhenNeeded: on("coder_when_needed"),
 		EstimateByCoder: on("estimate_by_coder"), NurseFinalizes: on("nurse_finalizes"), SummaryAfterEstimate: on("summary_after_estimate"),
 		SummaryAtReview: on("summary_at_review")}
-	if f.Opts.ChecklistRequired {
-		_ = s.db.QueryRow(ctx, `SELECT count(*) FROM public.case_checklists WHERE tenant=$1 AND case_id=$2 AND stage='ELIGIBILITY' AND NOT done`,
-			tenant, caseID).Scan(&f.EligChecklistOpen)
-	}
 	if err := s.db.QueryRow(ctx, `
 		SELECT result, created_at FROM public.eligibility_reviews
 		WHERE tenant=$1 AND case_id=$2 ORDER BY created_at DESC LIMIT 1`, tenant, caseID).Scan(&f.EligResult, &f.EligAt); err == nil {
@@ -886,7 +878,7 @@ func wfHardGate(f wfFacts, steps []wfStep, action string) string {
 	if !f.Opts.ChecklistRequired {
 		return ""
 	}
-	gates := map[string]string{"elig_checklist": "Complete the Eligibility checklist first", "dispute_summary": "Complete the Dispute Summary first",
+	gates := map[string]string{"dispute_summary": "Complete the Dispute Summary first",
 		"case_info": "Record the case information and the review needed first"}
 	pending := ""
 	for _, st := range steps {

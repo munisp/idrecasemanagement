@@ -34,7 +34,7 @@ func order(steps []wfStep) string {
 func TestFeedbackDefaultsUnchanged(t *testing.T) {
 	steps := buildWorkflowSteps(fbFacts())
 	if _, ok := stepOf(steps, "elig_checklist"); ok {
-		t.Error("no checklist step unless checklist_required")
+		t.Error("no checklist step")
 	}
 	if st, _ := stepOf(steps, "dispute_summary"); st.OwnerRoles[0] != "CODER" {
 		t.Errorf("the Dispute Summary stays the Coder's by default, got %v", st.OwnerRoles)
@@ -48,20 +48,15 @@ func TestFeedbackDefaultsUnchanged(t *testing.T) {
 }
 
 func TestFeedbackChecklistGate(t *testing.T) {
+	// The Eligibility checklist step is gone (2026-12-22); with checklist_required the Dispute Summary still gates.
 	f := fbFacts()
-	f.Opts.ChecklistRequired, f.EligChecklistOpen = true, 2
+	f.Opts.ChecklistRequired = true
 	steps := buildWorkflowSteps(f)
-	st, ok := stepOf(steps, "elig_checklist")
-	if !ok || st.State != "next" {
-		t.Fatalf("the open checklist is the next step: %+v", st)
+	if _, ok := stepOf(steps, "elig_checklist"); ok {
+		t.Fatal("no Eligibility checklist step any more")
 	}
-	if why := wfHardGate(f, steps, "summary"); why == "" {
-		t.Error("the Dispute Summary must wait for the checklist")
-	}
-	f.EligChecklistOpen = 0
-	steps = buildWorkflowSteps(f)
 	if why := wfHardGate(f, steps, "summary"); why != "" {
-		t.Errorf("checklist done: the summary may go on (%s)", why)
+		t.Errorf("nothing holds the Dispute Summary now (%s)", why)
 	}
 	if why := wfHardGate(f, steps, "letter:acceptance"); why == "" {
 		t.Error("nothing after the Dispute Summary before it is written")
