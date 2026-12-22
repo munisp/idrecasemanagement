@@ -1820,7 +1820,8 @@ func (s *server) letterLinkFor(r *http.Request, tenant, caseID, artifact, rfiTo 
 		if !s.sideJoined(r.Context(), tenant, caseID, side) {
 			return ""
 		}
-		org := s.sideContact(r.Context(), tenant, caseID, side).org
+		// A party with no portal account is given one (party_accounts_auto.go, client decision 2026-12-22).
+		org := s.ensureSideAccount(r, tenant, caseID, side)
 		switch {
 		case strings.HasPrefix(org, "tpa:"):
 			page = "#/tpa"

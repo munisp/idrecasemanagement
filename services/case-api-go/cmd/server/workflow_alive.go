@@ -176,7 +176,9 @@ func (s *server) signalCaseWorkflow(ctx context.Context, tenant, caseID, wfID, s
 // resumeCaseWorkflow starts the case's workflow again: from the signals its last run received (and any that run was
 // itself resumed with), or -- for a case that never had one -- from its internal status. It waits for the new run to
 // finish catching up, so the step that follows is acted on, not skipped as already past.
-func (s *server) resumeCaseWorkflow(ctx context.Context, tenant, caseID, caseNumber, internal, wfID string, hadRun bool) error {
+// extra signals are delivered after the replayed ones, in the same catch-up (a reopened case's new Eligible result:
+// signalled afterwards it would arrive too late, after the run had closed the case again).
+func (s *server) resumeCaseWorkflow(ctx context.Context, tenant, caseID, caseNumber, internal, wfID string, hadRun bool, extra ...map[string]any) error {
 	signals := []map[string]any{}
 	source := "its internal status"
 	if hadRun {
@@ -217,6 +219,7 @@ func (s *server) resumeCaseWorkflow(ctx context.Context, tenant, caseID, caseNum
 		}
 		signals = st
 	}
+	signals = append(signals, extra...)
 	input := map[string]any{"tenant": tenant, "case_id": caseID, "case_number": caseNumber, "resume": map[string]any{"signals": signals}}
 	if _, err := s.tc.ExecuteWorkflow(ctx, temporalclient.StartWorkflowOptions{ID: wfID, TaskQueue: "idre-ahca"}, "AhcaDisputeWorkflow", input); err != nil {
 		return err
