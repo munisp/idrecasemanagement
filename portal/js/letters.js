@@ -283,15 +283,26 @@ const Letters = (() => {
     } catch (e) { UI.toast(e.message, { kind: "warn", duration: 9000 }); return false; }
   }
 
+  const genBusy = {};
   async function gen(id, key, fromReport) {
     if (fromReport && state && state.dirty && !(await save(true))) return;
     // A partially accepted case: first which of its claims are ineligible, and why (the letter names both).
     if (key === "partial_acceptance_letter" && !(await partialClaims(id))) return;
+    // One press per letter (2026-12-22): the pressed button turns into "Generating…" and stays off while it is made.
+    const lockKey = id + "|" + key;
+    if (genBusy[lockKey]) { UI.toast("Already generating this letter — it appears under Documents and in the QA queue in a few seconds.", { duration: 6000 }); return false; }
+    const btn = document.activeElement && document.activeElement.tagName === "BUTTON" ? document.activeElement : null;
+    const was = btn ? btn.textContent : "";
+    const release = () => { delete genBusy[lockKey]; if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = was; } };
+    genBusy[lockKey] = true;
+    if (btn) { btn.disabled = true; btn.textContent = "Generating…"; }
     try {
       await Api.cases.lettergen(id, key);
+      setTimeout(release, 40000);
       UI.toast("Generating — the letter appears under Documents and in the QA queue in a few seconds. If something it needs is missing, the case’s activity says what.", { duration: 8000 });
       return true;
     } catch (e) {
+      release();
       // The decision letter is refused up front when the Decision report lacks the outcome or an amount: say so
       // and open the report where it is filled in (2026-12-22).
       const fix = /decision report/i.test(e.message || "");
