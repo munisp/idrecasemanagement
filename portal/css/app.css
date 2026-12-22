@@ -959,6 +959,16 @@ tr.sf-out{display:none !important}
 .tbl-scroll{overflow-x:auto}
 .ls-form{display:flex;flex-direction:column;gap:12px}
 .ls-group{display:grid;grid-template-columns:repeat(auto-fit,minmax(16em,1fr));gap:8px 14px}
+.ls-group.fe-mx-group{display:flex;flex-direction:column;gap:10px}
+.fe-mx-group>label{max-width:22em}
+.fe-mx-rates{display:grid;grid-template-columns:repeat(auto-fit,minmax(9em,1fr));gap:8px 14px}
+.fe-mx-scroll{overflow-x:auto}
+.fe-mx-table{border-collapse:collapse;min-width:100%}
+.fe-mx-table th,.fe-mx-table td{padding:4px 6px;text-align:left;white-space:nowrap}
+.fe-mx-table input{width:4.5em}
+.fe-mx-table input.fe-mx-amt{width:8.5em}
+.fe-mx-cost{text-align:right;font:inherit;font-weight:600}
+.fe-mx-table select{width:15em}
 #ls-card summary{cursor:pointer}
 #tv-body td input{width:100%;min-width:14em;box-sizing:border-box}
 

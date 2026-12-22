@@ -383,18 +383,18 @@ const Letters = (() => {
     const h = r.hours || {};
     return `<tr class="fe-mx"><td><select name="reason" aria-label="Dispute reason"${ro}><option value="">Choose…</option>${FE_REASON.map(([k, l]) => `<option value="${k}"${r.reason === k ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></td>
       <td><input name="claims" inputmode="numeric" placeholder="no limit" value="${r.claims_up_to || ""}" aria-label="Claims up to"${ro} /></td>
-      <td><input name="amount" inputmode="decimal" placeholder="no limit" value="${feMoney(r.amount_up_to_cents)}" aria-label="Disputed amount up to ($)"${ro} /></td>
+      <td><input name="amount" class="fe-mx-amt" inputmode="decimal" placeholder="no limit" value="${feMoney(r.amount_up_to_cents)}" aria-label="Disputed amount up to ($)"${ro} /></td>
       ${FE_POS.map(([k, l]) => `<td><input name="h_${k}" inputmode="decimal" value="${h[k] || ""}" aria-label="${l} hours"${ro} /></td>`).join("")}
-      <td class="num fe-mx-cost"></td>
+      <td class="fe-mx-cost"></td>
       <td>${ro ? "" : `<button type="button" class="mini ghost" onclick="const f=this.form;this.closest('tr').remove();Letters.feMxCalc(f)">Remove</button>`}</td></tr>`;
   }
   function feMatrixHtml(mx, ro, canEdit) {
     mx = mx || {}; const rates = mx.rates || {};
-    return `<fieldset class="ls-group" id="fe-matrix" oninput="Letters.feMxCalc(this.form)"><legend>Estimated Cost Matrix (full review cost estimate)</legend>
+    return `<fieldset class="ls-group fe-mx-group" id="fe-matrix" oninput="Letters.feMxCalc(this.form)"><legend>Estimated Cost Matrix (full review cost estimate)</legend>
       <p class="muted">On a case, the suggested cost estimate is the row for the dispute's reason and size: each position's hours times its hourly rate. The reason comes from the Dispute Summary (a medical-only review is Medical Necessity; inpatient claims are Inpatient - DRG). A dispute takes the first band of its reason that holds both its number of claims and its disputed amount. Leave both limits blank on the last band of each reason. The case page lists every row, so the Admin can pick another.</p>
       <label>Rates label<input name="mx_label" maxlength="60" placeholder="e.g. 2026 rates" value="${esc(mx.rates_label || "")}"${ro} /></label>
-      <div class="field-grid">${FE_POS.map(([k, l]) => `<label>${l} ($ an hour)<input name="mx_rate_${k}" inputmode="decimal" value="${feMoney(rates[k])}"${ro} /></label>`).join("")}</div>
-      <div class="table-scroll"><table class="fe-tiers"><thead><tr><th>Dispute reason</th><th>Claims up to</th><th>Amount up to ($)</th>${FE_POS.map(([, l]) => `<th>${l} hours</th>`).join("")}<th class="num">Estimate</th><th></th></tr></thead>
+      <div class="fe-mx-rates">${FE_POS.map(([k, l]) => `<label>${l} ($ an hour)<input name="mx_rate_${k}" inputmode="decimal" value="${feMoney(rates[k])}"${ro} /></label>`).join("")}</div>
+      <div class="fe-mx-scroll"><table class="fe-tiers fe-mx-table" data-nosearch><thead><tr><th>Dispute reason</th><th>Claims up to</th><th>Amount up to ($)</th>${FE_POS.map(([, l]) => `<th>${l} hours</th>`).join("")}<th>Estimate</th><th></th></tr></thead>
         <tbody>${(mx.rows || []).map((r) => feMxRow(r, ro)).join("")}</tbody></table></div>
       ${canEdit ? `<button type="button" class="mini" onclick="this.parentElement.querySelector('tbody').insertAdjacentHTML('beforeend', Letters.feMxRowHtml());">Add a row</button>` : ""}
     </fieldset>`;
