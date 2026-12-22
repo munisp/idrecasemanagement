@@ -17,7 +17,7 @@ const ShareViews = (() => {
   };
 
   // The Share dialog. Resolves to the created link ({url, ...}) or null when cancelled.
-  async function shareDialog(caseId) {
+  async function shareDialog(caseId, docId) {
     const [orgsR, docsR] = await Promise.all([
       Api.program.shareOrgs(caseId).catch(() => ({ orgs: [] })),
       Api.cases.documents(caseId).catch(() => []),
@@ -34,7 +34,7 @@ const ShareViews = (() => {
       <label class="mfield"><span>What to share</span>
         <select name="what">
           <option value="zip">All of the case's documents (filing party's documentation)</option>
-          ${docs.map((d) => `<option value="doc:${esc(d.doc_id || d.id)}">${esc(d.filename || "document")}</option>`).join("")}
+          ${docs.map((d) => `<option value="doc:${esc(d.doc_id || d.id)}"${docId && String(d.doc_id || d.id) === String(docId) ? " selected" : ""}>${esc(d.filename || "document")}</option>`).join("")}
         </select></label>
       <fieldset class="mfield"><legend>Who can open the link</legend>
         ${Object.entries(accessWords).map(([k, v], i) => `<label style="display:flex;align-items:center;gap:8px;margin:6px 0;font-weight:normal"><input type="radio" name="access" value="${k}" ${i === 0 ? "checked" : ""} style="width:auto;margin:0"> <span>${v}</span></label>`).join("")}
