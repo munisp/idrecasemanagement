@@ -177,11 +177,12 @@ const CaseLayout = (() => {
         <span class="muted">Nothing further is due on this case.</span></div></div>${bar}`;
       return;
     }
-    // The document's step the next task belongs to, with its countdown; the task itself under it.
+    // The task to do now is the title; the office document's step it belongs to (one step can hold several
+    // tasks, by different roles) is the small heading above it, with its countdown.
+    const sameStep = doc && doc.title.trim().toLowerCase() === next.label.trim().toLowerCase();
     box.innerHTML = `<div class="case-next-body">
-        <div>${doc ? `<span class="case-next-label">${esc(doc.heading)}</span>
-          <b class="case-next-title">${esc(doc.title)}</b>${doc.detail ? ` <span class="muted">— ${esc(doc.detail)}</span>` : ""} ${doc.clock || ""}
-          <div>Next: ${esc(next.label)} <span class="chip">${esc(next.owner)}</span></div>`
+        <div>${doc ? `<span class="case-next-label">${esc(doc.heading)}${sameStep ? "" : ` · ${esc(doc.title)}`}</span>
+          <b class="case-next-title">${esc(next.label)}</b> <span class="chip">${esc(next.owner)}</span> ${doc.clock || ""}`
           : `<span class="case-next-label">Next step · ${done + 1} of ${total}</span>
           <b class="case-next-title">${esc(next.label)}</b> <span class="chip">${esc(next.owner)}</span>`}
           ${next.hint ? `<div class="muted">${esc(next.hint)}</div>` : ""}</div>
@@ -217,6 +218,7 @@ const CaseLayout = (() => {
   function documents(id, docs) {
     const mayMove = Auth.can("CASE_MANAGER", "FEDERAL_ADMIN", "PLATFORM_ADMIN");
     const mayVersion = Auth.can("CASE_MANAGER", "PM", "ATTORNEY", "CODER", "NURSE_PHYSICIAN", "QA", "FINANCE", "TENANT_ADMIN", "FEDERAL_ADMIN", "PLATFORM_ADMIN");
+    const mayShare = mayVersion; // sharing by secure link sits with the documents, not only under Letters & email
     const byFolder = {};
     docs.forEach((d) => { (byFolder[d.folder || "GENERAL"] = byFolder[d.folder || "GENERAL"] || []).push(d); });
     const analysis = (d) => {
@@ -232,6 +234,7 @@ const CaseLayout = (() => {
       <td>${who(d.uploaded_by)}<div class="muted">${fmtDate(d.uploaded_at)}</div></td>
       <td>${analysis(d)}</td>
       <td class="doc-acts"><a href="javascript:void(0)" onclick="Views.downloadDoc('${id}','${d.doc_id}')">Download</a>
+        ${mayShare && !d.sealed ? ` · <a href="javascript:void(0)" onclick="Views.shareDocs('${id}','${d.doc_id}')">Share</a>` : ""}
         ${(d.version || 1) > 1 ? ` · <a href="javascript:void(0)" onclick="ShareViews.versions('${id}','${d.doc_id}')">Versions</a>` : ""}
         ${mayVersion && !d.sealed && !String(d.uploaded_by || "").startsWith("lettergen:") ? ` · <label class="linkish" style="cursor:pointer;color:var(--link,#2563eb)">New version<input type="file" hidden onchange="ShareViews.newVersion('${id}','${d.doc_id}',this)"></label>` : ""}
         ${!d.sealed && !String(d.uploaded_by || "").startsWith("lettergen:") ? ` · <a href="javascript:void(0)" onclick="Views.showAnalysis('${id}','${d.doc_id}')">What was read</a>` : ""}
@@ -241,7 +244,9 @@ const CaseLayout = (() => {
     return `<section class="case-card" id="case-docs">
       <div class="case-card-head"><h3>Documents <span class="muted">${docs.length || ""}</span></h3>
         <div class="actions">${docs.length ? `<button type="button" class="mini" onclick="Views.downloadZip('${id}')">Download all (zip)</button>` : ""}
+          ${mayShare && docs.length ? `<button type="button" class="mini" onclick="Views.shareDocs('${id}')">Share by secure link…</button>` : ""}
           <button type="button" class="mini primary" onclick="CaseLayout.toggleUpload()">Upload a document</button></div></div>
+      ${mayShare ? `<div id="case-share-out"></div>` : ""}
       <form id="up" class="upload case-upload" hidden>
         <input type="file" name="file" required aria-label="Choose file" />
         <label>Folder <select name="folder">${FOLDERS.map((f) => `<option value="${f}">${folderName(f)}</option>`).join("")}</select></label>
@@ -250,6 +255,7 @@ const CaseLayout = (() => {
       ${docs.length ? Object.entries(byFolder).map(([folder, items]) => `<details class="doc-folder-sec" open><summary>${esc(folderName(folder))} <span class="muted">${items.length}</span></summary>
         <table class="doc-table" data-nosearch><thead><tr><th>Document</th><th>Added</th><th>Recognised as</th><th></th></tr></thead><tbody>${rows(items)}</tbody></table></details>`).join("")
         : `<p class="muted">No documents yet.</p>`}
+      ${mayShare && docs.length ? `<details class="doc-folder-sec" id="case-share-sec" ontoggle="this.open && ShareViews.linksBox('${id}', document.getElementById('case-share-list'))"><summary>Shared by secure link</summary><div id="case-share-list"></div></details>` : ""}
     </section>`;
   }
   function toggleUpload() {
