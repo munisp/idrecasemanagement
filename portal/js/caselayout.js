@@ -177,11 +177,12 @@ const CaseLayout = (() => {
         <span class="muted">Nothing further is due on this case.</span></div></div>${bar}`;
       return;
     }
-    // The document's step the next task belongs to, with its countdown; the task itself under it.
+    // The task to do now is the title; the office document's step it belongs to (one step can hold several
+    // tasks, by different roles) is the small heading above it, with its countdown.
+    const sameStep = doc && doc.title.trim().toLowerCase() === next.label.trim().toLowerCase();
     box.innerHTML = `<div class="case-next-body">
-        <div>${doc ? `<span class="case-next-label">${esc(doc.heading)}</span>
-          <b class="case-next-title">${esc(doc.title)}</b>${doc.detail ? ` <span class="muted">— ${esc(doc.detail)}</span>` : ""} ${doc.clock || ""}
-          <div>Next: ${esc(next.label)} <span class="chip">${esc(next.owner)}</span></div>`
+        <div>${doc ? `<span class="case-next-label">${esc(doc.heading)}${sameStep ? "" : ` · ${esc(doc.title)}`}</span>
+          <b class="case-next-title">${esc(next.label)}</b> <span class="chip">${esc(next.owner)}</span> ${doc.clock || ""}`
           : `<span class="case-next-label">Next step · ${done + 1} of ${total}</span>
           <b class="case-next-title">${esc(next.label)}</b> <span class="chip">${esc(next.owner)}</span>`}
           ${next.hint ? `<div class="muted">${esc(next.hint)}</div>` : ""}</div>
