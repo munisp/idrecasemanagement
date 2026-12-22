@@ -3320,9 +3320,17 @@ const Views = (() => {
     const [docsR, ls] = await Promise.all([Api.cases.documents(caseId).catch(() => []), Api.letters.settings().catch(() => null)]);
     const docs = (docsR.documents || docsR || []).filter((d) => !d.sealed && d.scan_status !== "INFECTED" && d.scan_status !== "BLOCKED"
       && !/^Eligibility Checklist /.test(d.filename || ""));
-    list.innerHTML = docs.length ? `<div class="md-docs" style="display:grid;gap:4px;margin:6px 0 10px">${docs.map((d) =>
-      `<label style="font-weight:normal"><input type="checkbox" name="md_doc" value="${esc(d.doc_id || d.id)}" onchange="Views.mailDocsCount(this.form)" /> ${esc(d.filename || "document")}</label>`).join("")}</div>`
+    // A drop-down of tick boxes: closed, it says how many documents are picked.
+    list.innerHTML = docs.length ? `<div style="margin:6px 0 10px"><div style="font-weight:600;margin-bottom:4px">Documents to share</div>
+      <details class="md-drop" style="position:relative;max-width:640px">
+        <summary data-md-sum style="list-style:none;cursor:pointer;border:1px solid var(--line,#c9c4b8);border-radius:8px;padding:10px 36px 10px 12px;background:var(--card,#fff);position:relative">Choose documents…<span aria-hidden="true" style="position:absolute;right:12px;top:50%;transform:translateY(-50%)">▾</span></summary>
+        <div style="position:absolute;z-index:20;left:0;right:0;margin-top:4px;max-height:280px;overflow:auto;border:1px solid var(--line,#c9c4b8);border-radius:8px;background:var(--card,#fff);padding:6px 10px;box-shadow:0 6px 20px rgba(0,0,0,.12)">
+        ${docs.map((d) => `<label style="display:flex;gap:8px;align-items:center;font-weight:normal;padding:6px 0"><input type="checkbox" name="md_doc" value="${esc(d.doc_id || d.id)}" data-name="${esc(d.filename || "document")}" onchange="Views.mailDocsCount(this.form)" style="width:auto" /> ${esc(d.filename || "document")}</label>`).join("")}
+        </div></details></div>`
       : `<p class="muted">No documents on this case can be shared yet.</p>`;
+    // Close the drop-down when the click lands outside it.
+    const drop = list.querySelector(".md-drop");
+    if (drop) document.addEventListener("click", (ev) => { if (drop.open && !drop.contains(ev.target)) drop.open = false; });
     const m = ls?.settings?.mail_links || {};
     // Nothing set = what every link in a letter carried before: anyone with the link.
     f.md_who.value = m.access !== "identified" ? "public" : m.recipients_only === "yes" ? "recipients" : "identified";
@@ -3332,8 +3340,10 @@ const Views = (() => {
     if (m.days) f.md_days.value = m.days;
   }
   function mailDocsCount(f) {
-    const n = f.querySelectorAll("input[name=md_doc]:checked").length, el = f.querySelector("[data-md-count]");
+    const picked = [...f.querySelectorAll("input[name=md_doc]:checked")], n = picked.length, el = f.querySelector("[data-md-count]");
     if (el) el.textContent = n ? `— ${n} document${n > 1 ? "s" : ""} picked, sent as secure links` : "— sent as secure links, never attachments";
+    const sum = f.querySelector("[data-md-sum]");
+    if (sum) sum.firstChild.textContent = n === 0 ? "Choose documents…" : n === 1 ? picked[0].dataset.name : `${n} documents picked`;
   }
   // How the email will read when it goes out: its recipients, subject, text, what its links carry, and the
   // fill-ins still to do. Nothing is sent or created.
