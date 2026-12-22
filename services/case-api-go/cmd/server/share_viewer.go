@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"image"
 	"image/jpeg"
 	"strings"
 	"sync"
@@ -40,8 +41,9 @@ func pdfiumInstance() (pdfium.Pdfium, error) {
 	return pdfiumPool.GetInstance(60 * time.Second)
 }
 
-// renderPDFPages draws each page as a JPEG; total is the document's page count.
-func renderPDFPages(pdf []byte) (pages [][]byte, total int, err error) {
+// renderPDFPages draws each page as a JPEG, passing each picture through mark first when given;
+// total is the document's page count.
+func renderPDFPages(pdf []byte, mark func(image.Image) image.Image) (pages [][]byte, total int, err error) {
 	inst, err := pdfiumInstance()
 	if err != nil {
 		return nil, 0, fmt.Errorf("page renderer unavailable: %w", err)
@@ -66,8 +68,12 @@ func renderPDFPages(pdf []byte) (pages [][]byte, total int, err error) {
 		if err != nil {
 			return nil, total, fmt.Errorf("page %d could not be drawn: %w", i+1, err)
 		}
+		var pic image.Image = res.Result.Image
+		if mark != nil {
+			pic = mark(pic)
+		}
 		var buf bytes.Buffer
-		err = jpeg.Encode(&buf, res.Result.Image, &jpeg.Options{Quality: 82})
+		err = jpeg.Encode(&buf, pic, &jpeg.Options{Quality: 86})
 		res.Cleanup()
 		if err != nil {
 			return nil, total, err
@@ -83,7 +89,7 @@ func renderPDFPages(pdf []byte) (pages [][]byte, total int, err error) {
 // viewOnlyPage is the page a view-only link shows: the document's pages as pictures, no script,
 // nothing to save or print. Pictures are inline, so the same page works signed in (fetched with a
 // token) and through a public or name-and-email link.
-func viewOnlyPage(name, caseNumber string, pages [][]byte, total int) string {
+func viewOnlyPage(name, caseNumber string, pages [][]byte, total int, trace, eventURL string) string {
 	var b strings.Builder
 	b.WriteString(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`)
 	b.WriteString(`<title>` + escHTML(name) + ` — view only</title><style>
@@ -93,6 +99,10 @@ header{position:sticky;top:0;background:#123B2F;color:#fff;padding:10px 16px;dis
 header b{font-size:15px}header span{opacity:.8;font-size:13px}
 main{max-width:1000px;margin:0 auto;padding:16px 10px 40px}
 img{display:block;width:100%;height:auto;margin:0 0 14px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.18);pointer-events:none;-webkit-user-drag:none;-webkit-touch-callout:none}
+main{transition:filter .08s}
+body.hid main{filter:blur(22px) grayscale(1)}
+#shield{display:none;position:fixed;inset:0;align-items:center;justify-content:center;text-align:center;font-size:16px;color:#123B2F;padding:20px}
+body.hid #shield{display:flex}
 p.more{text-align:center;color:#6b7280}
 @media print{body *{display:none!important}body::after{content:"This document is shared for viewing only.";display:block;padding:40px;font:16px system-ui}}
 </style></head><body>`)
@@ -103,6 +113,25 @@ p.more{text-align:center;color:#6b7280}
 	if total > len(pages) {
 		fmt.Fprintf(&b, `<p class="more">Showing the first %d of %d pages. Ask your case coordinator for the rest.</p>`, len(pages), total)
 	}
-	b.WriteString(`</main></body></html>`)
+	b.WriteString(`</main><div id="shield"><p><b>The document is hidden while this window is not in use.</b><br>Click here to keep reading.</p></div>`)
+	if trace != "" {
+		// Hides the pages when the window loses focus (most capture tools take it) or a capture or
+		// print key is pressed, empties the clipboard after Print Screen, and reports the attempt.
+		fmt.Fprintf(&b, `<script>(()=>{const T=%q,U=%q;let n=0;const B=document.body;
+const hide=v=>B.classList.toggle("hid",v);
+const log=k=>{if(n++<10)try{navigator.sendBeacon(U,new Blob([JSON.stringify({trace:T,kind:k})],{type:"text/plain"}))}catch(e){}};
+addEventListener("blur",()=>hide(true));addEventListener("focus",()=>hide(false));
+document.getElementById("shield").addEventListener("click",()=>{hide(false);focus()});
+document.addEventListener("visibilitychange",()=>hide(document.hidden));
+addEventListener("keydown",e=>{const k=(e.key||"").toLowerCase();
+ if(k==="printscreen"){hide(true);log("printscreen");return}
+ if((e.metaKey||e.ctrlKey)&&k==="p"){e.preventDefault();hide(true);log("print");setTimeout(()=>hide(false),1500);return}
+ if((e.metaKey&&e.shiftKey&&["3","4","5","s"].includes(k))||(e.key==="s"&&e.shiftKey&&e.metaKey)||(e.ctrlKey&&e.shiftKey&&k==="s")){hide(true);log("capture");setTimeout(()=>hide(false),2500);return}
+ if(k==="f12"||((e.metaKey||e.ctrlKey)&&e.shiftKey&&["i","j","c"].includes(k))){e.preventDefault();log("devtools")}},true);
+addEventListener("keyup",e=>{if((e.key||"").toLowerCase()==="printscreen"){try{navigator.clipboard.writeText("")}catch(x){}setTimeout(()=>hide(false),1500)}},true);
+addEventListener("contextmenu",e=>e.preventDefault());addEventListener("dragstart",e=>e.preventDefault());
+addEventListener("beforeprint",()=>{hide(true);log("print")});addEventListener("afterprint",()=>hide(false));})();</script>`, trace, eventURL)
+	}
+	b.WriteString(`</body></html>`)
 	return b.String()
 }

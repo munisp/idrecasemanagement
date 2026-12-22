@@ -71,7 +71,7 @@ var outsideShellPaths = []*regexp.Regexp{
 	regexp.MustCompile(`^/telemetry/events$`), // the caller's own portal-use counts (telemetry.go; never what is typed)
 	// A document shared by secure link with a sign-in: share_access.go admits only office staff who may see the
 	// case and users of an organization the link names (a client-scoped TPA login only for its client's cases).
-	regexp.MustCompile(`^/shared/[0-9a-f]{48}(/view|/download)?$`),
+	regexp.MustCompile(`^/shared/[0-9a-f]{48}(/view|/download|/decision)?$`),
 }
 
 // partyOpenPaths: an invited party's own workspace, and the sealed offers of a

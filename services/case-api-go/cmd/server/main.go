@@ -1096,6 +1096,11 @@ func main() {
 		r.Get("/shared/{token}", s.sharedInfo)                                     // a restricted link, opened signed in
 		r.Get("/shared/{token}/view", s.sharedView)
 		r.Get("/shared/{token}/download", s.sharedDownload)
+		r.Post("/shared/{token}/decision", s.sharedDecision) // approve / request changes (signed-in recipients)
+		r.Get("/share-trace/{code}", s.shareTraceLookup)     // who a leaked copy's reference code was shown to
+		r.Post("/share-trace/reveal", s.shareTraceReveal)    // bring out the faint reference code in a screenshot
+		r.Get("/cases/{caseId}/documents/{docId}/versions", s.listDocVersions)
+		r.Get("/cases/{caseId}/documents/{docId}/versions/{version}/download", s.downloadDocVersion)
 
 		// Double-blind offers (45 CFR 149.520(b)) + specialty review queues +
 		// authenticated party workspace.
@@ -1224,6 +1229,10 @@ func main() {
 	r.Get("/api/share/{token}/download", s.shareDownload) // Range/resume supported
 	r.Get("/api/share/{token}/view", s.shareView)         // shown in the browser, no use spent
 	r.Post("/api/share/{token}/identify", s.shareIdentify) // identified links: name + e-mail first
+	r.Post("/api/share/{token}/verify", s.shareVerify)     // ... then the one-time code e-mailed to them
+	r.Post("/api/share/{token}/password", s.sharePassword) // a link's password
+	r.Post("/api/share/{token}/decision", s.shareDecision) // approve / request changes (identified links)
+	r.Post("/api/share/event", s.shareEvent)               // the view-only page reports a likely screen capture
 	r.Get("/api/share/help", s.shareHelp)                  // how to open a shared document
 	r.Get(largeVolumePolicyPath, s.largeVolumePolicy)      // the office's Large Volume Claim Disputes Policy (large_volume.go)
 
