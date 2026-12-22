@@ -354,15 +354,17 @@ func (s *server) listShareLinks(w http.ResponseWriter, r *http.Request) {
 	}
 	tenant := r.Context().Value(ctxTenant{}).(string)
 	caseID := chi.URLParam(r, "caseId")
-	rows, err := s.db.Query(r.Context(), `
+	// The document's own file name for a one-document link; the storage key ends in an id.
+	rows, err := s.db.Query(r.Context(), fmt.Sprintf(`
 		SELECT l.id::text, l.token, l.kind, l.access, l.can_view, l.can_download, l.watermark, coalesce(l.label,''),
 		       coalesce(l.object_key,''), l.created_at, coalesce(l.created_by,''), l.expires_at, l.revoked_at, coalesce(l.revoked_by,''),
 		       l.uses, l.max_uses, l.views,
 		       coalesce((SELECT json_agg(json_build_object('kind',o.org_kind,'id',o.org_id,'name',o.org_name,
 		                 'can_view',o.can_view,'can_download',o.can_download)) FROM public.share_link_orgs o WHERE o.token=l.token), '[]'),
-		       (SELECT max(v.created_at) FROM public.share_link_visits v WHERE v.token=l.token)
+		       (SELECT max(v.created_at) FROM public.share_link_visits v WHERE v.token=l.token),
+		       coalesce((SELECT d.filename FROM tenant_%s.documents d WHERE d.object_key=l.object_key LIMIT 1),'')
 		FROM public.share_links l WHERE l.tenant=$1 AND l.case_id=$2
-		ORDER BY l.created_at DESC LIMIT 200`, tenant, caseID)
+		ORDER BY l.created_at DESC LIMIT 200`, sanitizeTenant(tenant)), tenant, caseID)
 	if err != nil {
 		http.Error(w, `{"error":"db"}`, http.StatusInternalServerError)
 		return
@@ -378,9 +380,14 @@ func (s *server) listShareLinks(w http.ResponseWriter, r *http.Request) {
 		var revoked, lastVisit *time.Time
 		var uses, maxUses, views int
 		var orgs []byte
+		var filename string
 		if rows.Scan(&id, &token, &kind, &access, &view, &dl, &wm, &label, &key, &created, &by, &expires, &revoked, &revokedBy,
-			&uses, &maxUses, &views, &orgs, &lastVisit) != nil {
+			&uses, &maxUses, &views, &orgs, &lastVisit, &filename) != nil {
 			continue
+		}
+		what := shareWhat(key)
+		if filename != "" {
+			what = filename
 		}
 		status := "active"
 		switch {
@@ -392,7 +399,7 @@ func (s *server) listShareLinks(w http.ResponseWriter, r *http.Request) {
 			status = "used up"
 		}
 		item := map[string]any{"id": id, "kind": kind, "access": access, "can_view": view, "can_download": dl, "watermark": wm,
-			"label": label, "what": shareWhat(key), "created_at": created, "created_by": by, "expires_at": expires,
+			"label": label, "what": what, "created_at": created, "created_by": by, "expires_at": expires,
 			"revoked_at": revoked, "revoked_by": revokedBy, "uses": uses, "max_uses": maxUses, "views": views,
 			"orgs": json.RawMessage(orgs), "last_visit": lastVisit, "status": status}
 		if status == "active" {
