@@ -1225,6 +1225,7 @@ func main() {
 	r.Get("/api/share/{token}/view", s.shareView)         // shown in the browser, no use spent
 	r.Post("/api/share/{token}/identify", s.shareIdentify) // identified links: name + e-mail first
 	r.Get("/api/share/help", s.shareHelp)                  // how to open a shared document
+	r.Get(largeVolumePolicyPath, s.largeVolumePolicy)      // the office's Large Volume Claim Disputes Policy (large_volume.go)
 
 	// Vault reveal-check oracle (no OIDC; X-Internal-Auth == VAULT_INTERNAL_TOKEN
 	// is the auth). The vault calls this before decrypting any offer — reveals
@@ -1514,6 +1515,9 @@ func (s *server) initiateCase(w http.ResponseWriter, r *http.Request) {
 	if err := tx.Commit(r.Context()); err != nil {
 		http.Error(w, `{"error":"commit"}`, http.StatusInternalServerError)
 		return
+	}
+	if req.NumClaims >= largeVolumeThreshold {
+		s.sendLargeVolumePolicy(r, tenant, caseID) // filed with 100 claims or more
 	}
 
 	// Start the statutory lifecycle workflow (durable timers for every deadline).
@@ -2097,6 +2101,7 @@ func (s *server) deliverCaseSignal(w http.ResponseWriter, r *http.Request, tenan
 			_, _ = s.db.Exec(r.Context(), fmt.Sprintf(
 				`UPDATE tenant_%s.cases SET num_claims=$2, details = details || jsonb_build_object('claims_submitted', $2::int) WHERE id=$1`,
 				sanitizeTenant(tenant)), id, n)
+			s.sendLargeVolumePolicy(r, tenant, id) // 100 claims or more: the filing party gets the policy
 		}
 	}
 	if signal == "RFI_RESPONSE_RECEIVED" {

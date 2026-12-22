@@ -46,11 +46,12 @@ var registeredFeatures = map[string]bool{
 	"entity360": true,
 	// Case workflow rules (workflowsteps.go, caselock.go). A tenant admin turns these off when their office works a
 	// case out of the SOP's order, or lets anyone on staff take any step.
-	"step_order":      true, // only the case's next step can be acted on
-	"step_owner":      true, // only the role that owns a step (or an admin) can act on it
-	"payment_lock":    true, // a case awaiting its initial fee allows only correspondence
-	"ineligible_lock": true, // a case found ineligible allows only correspondence
-	"fwa_review":      true, // fraud, waste or abuse review on the case page, and its automatic flag on large disputes
+	"step_order":          true, // only the case's next step can be acted on
+	"step_owner":          true, // only the role that owns a step (or an admin) can act on it
+	"payment_lock":        true, // a case awaiting its initial fee allows only correspondence
+	"ineligible_lock":     true, // a case found ineligible allows only correspondence
+	"large_volume_policy": true, // email the Large Volume Claim Disputes Policy when a dispute reaches 100 claims
+	"fwa_review":          true, // fraud, waste or abuse review on the case page, and its automatic flag on large disputes
 	// De-identification (deid.go, services/deid-py): outbound mail scanned and reported, the lakehouse scrubbed, the
 	// clinical terms of documents read. Holding mail is separate and off by default: letters to a dispute's own
 	// parties carry its names and claims by design, so a hold is turned on only once the policy is tuned.

@@ -125,9 +125,6 @@ func (s *server) downloadLinkCarries(r *http.Request, tenant, caseID, tplKey str
 		}
 		return "one zip of: " + strings.Join(names, "; ")
 	}
-	if tplKey == "plan_notification" {
-		return "the filing party's documents, as one zip"
-	}
 	var name string
 	_ = s.db.QueryRow(r.Context(), fmt.Sprintf(`
 		SELECT coalesce(d.filename, d.id::text) FROM tenant_%s.documents d

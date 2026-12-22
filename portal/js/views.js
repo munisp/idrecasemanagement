@@ -2810,6 +2810,7 @@ const Views = (() => {
     step_owner: ["Only a step's owner can do it", "Each step is done by the role that owns it (or an admin). Off: anyone who works the case can do any step."],
     payment_lock: ["Freeze a case until its fee is paid", "A case awaiting its initial fee allows only correspondence. Off: staff can work it before payment."],
     ineligible_lock: ["Freeze an ineligible case", "A case found ineligible allows only correspondence until a new eligibility review. Off: staff can keep working it."],
+    large_volume_policy: ["Large Volume Claim Disputes Policy", "When a dispute reaches 100 claims, the filing party is emailed a link to the office's Large Volume Claim Disputes Policy, once per case. Off: nothing is sent."],
     fwa_review: ["Fraud, waste or abuse review", "Staff can report suspected fraud, waste or abuse on a case; the PM assigns an independent reviewer and records the outcome. Disputes of $1,000,000 or more are flagged automatically. Off: the section is hidden and nothing is flagged (large disputes are still escalated to the PM)."],
     // Client feedback 2026-12-19 (Capitol Bridge): each off until turned on.
     override_approval: ["Override approval by Legal and Operations", "An override of an ineligible result to Eligible waits until the Attorney (Legal) and the PM (Operations) both approve it."],

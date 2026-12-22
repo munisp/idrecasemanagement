@@ -518,6 +518,7 @@ func (s *server) importClaims(w http.ResponseWriter, r *http.Request) {
 	_ = s.db.QueryRow(r.Context(),
 		fmt.Sprintf(`SELECT coalesce(disputed_amount_cents,0) FROM tenant_%s.cases WHERE id=$1`, sanitizeTenant(tenant)), caseID).Scan(&disputed)
 	s.escalationTrigger(r, tenant, caseID, disputed)
+	s.sendLargeVolumePolicy(r, tenant, caseID) // the import that takes a dispute to 100 claims sends the policy
 	s.logActivity(r.Context(), tenant, caseID, "CLAIMS_IMPORT",
 		fmt.Sprintf("%d claim lines imported: %d new ($%d.%02d billed), %d updated", len(in.Claims), added, billed/100, billed%100, updated))
 	s.logAudit(r.Context(), tenant, caseID, "CLAIMS_IMPORTED", map[string]any{
