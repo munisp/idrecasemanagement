@@ -338,9 +338,11 @@ func (s *server) sweepReportDeliverables() int {
 
 // fwaAction: POST /cases/{caseId}/fwa {action: report|assign|conclude, ...}
 //
-//	report    any case staff: {reason}
-//	assign    PM: {reviewer}                 the independent reviewer with medical expertise
-//	conclude  PM: {agree: bool, summary}     agree = refer the case to the agency
+//	report    any case staff: {reason}                 every PM is alerted and e-mailed
+//	assign    PM: {reviewer: user id}                  an independent Nurse Reviewer / Physician (fwa_flow.go)
+//	opinion   the assigned reviewer: {agree, summary}  whether they concur, and their findings
+//	conclude  PM: {agree: bool, summary}               agree = refer to the agency (needs the reviewer's concurrence);
+//	                                                   the referral is e-mailed to the agency with a secure link
 func (s *server) fwaAction(w http.ResponseWriter, r *http.Request) {
 	p := r.Context().Value(ctxPrincipal{}).(principal)
 	tenant := r.Context().Value(ctxTenant{}).(string)
@@ -382,12 +384,13 @@ func (s *server) fwaAction(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"error":"a fraud, waste or abuse review is already open on this case"}`, http.StatusConflict)
 			return
 		}
-		cur = map[string]any{"status": "REPORTED", "reason": strings.TrimSpace(in.Reason), "reported_by": displayName(p), "reported_at": now}
+		cur = map[string]any{"status": "REPORTED", "reason": strings.TrimSpace(in.Reason), "reported_by": displayName(p), "reported_by_id": p.Subject, "reported_at": now}
 		_, _ = s.db.Exec(r.Context(), `
 			INSERT INTO public.escalations (tenant, case_id, clock, level, escalated_to, detail)
 			VALUES ($1,$2,'FWA',2,'PM',$3)`, tenant, caseID, "Suspected fraud, waste or abuse: "+truncate(in.Reason, 1500))
 		s.notify(r, tenant, "role:PM", "FWA_REPORTED",
-			fmt.Sprintf("Case %s: %s suspects fraud, waste or abuse — assign an independent reviewer", caseID, displayName(p)), "#/cases/"+caseID)
+			fmt.Sprintf("Case %s: %s suspects fraud, waste or abuse — assign an independent reviewer", s.caseNumberOf(r.Context(), tenant, caseID), displayName(p)), "#/cases/"+caseID)
+		s.fwaReportMail(tenant, caseID, s.caseNumberOf(r.Context(), tenant, caseID), displayName(p), strings.TrimSpace(in.Reason))
 	case "assign":
 		if !isPM {
 			http.Error(w, `{"error":"forbidden: the PM assigns the independent reviewer"}`, http.StatusForbidden)
@@ -401,7 +404,55 @@ func (s *server) fwaAction(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"error":"name the independent reviewer"}`, http.StatusBadRequest)
 			return
 		}
-		cur["status"], cur["reviewer"], cur["assigned_by"], cur["assigned_at"] = "UNDER_REVIEW", strings.TrimSpace(in.Admin), displayName(p), now
+		list, err := s.fwaCandidates(r.Context(), tenant, caseID, cur)
+		if err != nil {
+			http.Error(w, `{"error":"could not list the medical staff"}`, http.StatusBadGateway)
+			return
+		}
+		var pick *fwaCandidate
+		for i := range list {
+			if list[i].ID == strings.TrimSpace(in.Admin) {
+				pick = &list[i]
+			}
+		}
+		if pick == nil {
+			http.Error(w, `{"error":"choose a Nurse Reviewer or Physician of this program"}`, http.StatusBadRequest)
+			return
+		}
+		if !pick.Independent {
+			http.Error(w, fmt.Sprintf(`{"error":"%s is not independent of this case: %s"}`, pick.Username, pick.Why), http.StatusConflict)
+			return
+		}
+		for _, k := range []string{"reviewer_agrees", "reviewer_findings", "reviewed_at"} {
+			delete(cur, k)
+		}
+		cur["status"], cur["reviewer"], cur["reviewer_id"], cur["assigned_by"], cur["assigned_at"] = "UNDER_REVIEW", pick.Username, pick.ID, displayName(p), now
+		cn := s.caseNumberOf(r.Context(), tenant, caseID)
+		msg := fmt.Sprintf("Case %s: the PM asks you to review suspected fraud, waste or abuse as the independent reviewer", cn)
+		s.notify(r, tenant, pick.ID, "FWA_ASSIGNED", msg, "#/cases/"+caseID)
+		s.fwaMailUsers(tenant, []string{pick.ID}, "Independent review requested: case "+cn,
+			fmt.Sprintf("%s asks you to review case %s as the independent reviewer for suspected fraud, waste or abuse.\n\nWhy it was raised:\n%s\n\nRecord whether you concur, with your findings, in the Fraud, waste or abuse section of the case page:\n%s\n",
+				displayName(p), cn, cur["reason"], s.fwaCaseURL(caseID)))
+	case "opinion":
+		rid, _ := cur["reviewer_id"].(string)
+		if status != "UNDER_REVIEW" || rid == "" || rid != p.Subject {
+			http.Error(w, `{"error":"only the assigned independent reviewer records the review"}`, http.StatusForbidden)
+			return
+		}
+		if in.Agree == nil || len(strings.TrimSpace(in.Summary)) < 10 {
+			http.Error(w, `{"error":"say whether you concur (agree true/false) and give your findings"}`, http.StatusBadRequest)
+			return
+		}
+		cur["reviewer_agrees"], cur["reviewer_findings"], cur["reviewed_at"] = *in.Agree, strings.TrimSpace(in.Summary), now
+		word := "does not concur"
+		if *in.Agree {
+			word = "concurs"
+		}
+		cn := s.caseNumberOf(r.Context(), tenant, caseID)
+		s.notify(r, tenant, "role:PM", "FWA_REVIEWED", fmt.Sprintf("Case %s: the independent reviewer %s %s — record the outcome", cn, displayName(p), word), "#/cases/"+caseID)
+		s.fwaMailPMs(tenant, "Independent review done: case "+cn,
+			fmt.Sprintf("%s, the independent reviewer, %s that case %s may involve fraud, waste or abuse.\n\nFindings:\n%s\n\nRecord the outcome on the case page:\n%s\n",
+				displayName(p), word, cn, strings.TrimSpace(in.Summary), s.fwaCaseURL(caseID)))
 	case "conclude":
 		if !isPM {
 			http.Error(w, `{"error":"forbidden: the PM records the outcome"}`, http.StatusForbidden)
@@ -415,11 +466,40 @@ func (s *server) fwaAction(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"error":"agree (true/false) and a summary of the findings are required"}`, http.StatusBadRequest)
 			return
 		}
-		cur["status"] = "NOT_SUBSTANTIATED"
-		if *in.Agree {
-			cur["status"] = "REFERRED_TO_AGENCY"
+		// A reviewer picked from the staff list (reviewer_id) records their own view first; only their concurrence
+		// lets the PM refer the case. Reviews assigned before that (a typed name) keep the old path.
+		if rid, _ := cur["reviewer_id"].(string); rid != "" {
+			agrees, done := cur["reviewer_agrees"].(bool)
+			if !done {
+				http.Error(w, `{"error":"the independent reviewer has not recorded their review yet"}`, http.StatusConflict)
+				return
+			}
+			if *in.Agree && !agrees {
+				http.Error(w, `{"error":"the independent reviewer did not concur: record it as not substantiated, or assign another reviewer"}`, http.StatusConflict)
+				return
+			}
 		}
 		cur["summary"], cur["concluded_by"], cur["concluded_at"] = strings.TrimSpace(in.Summary), displayName(p), now
+		cur["status"] = "NOT_SUBSTANTIATED"
+		if *in.Agree {
+			to := s.fwaAgencyEmails(r.Context(), tenant)
+			if len(to) == 0 {
+				http.Error(w, `{"error":"no agency e-mail is set: add it under Templates, Letter settings, before referring"}`, http.StatusConflict)
+				return
+			}
+			link, until, err := s.fwaReferralLink(r, tenant, caseID, p.Subject)
+			if err != nil {
+				http.Error(w, `{"error":"could not create the documents link"}`, http.StatusInternalServerError)
+				return
+			}
+			cn := s.caseNumberOf(r.Context(), tenant, caseID)
+			if err := s.sendMail(tenant, to, nil, "Referral: suspected fraud, waste or abuse, case "+cn,
+				fwaReferralBody(cn, cur, displayName(p), link, until)); err != nil {
+				http.Error(w, `{"error":"the referral e-mail could not be sent; nothing was recorded"}`, http.StatusBadGateway)
+				return
+			}
+			cur["status"], cur["referred_to"], cur["referred_at"] = "REFERRED_TO_AGENCY", strings.Join(to, ", "), now
+		}
 	default:
 		http.Error(w, `{"error":"action must be report, assign or conclude"}`, http.StatusBadRequest)
 		return

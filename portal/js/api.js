@@ -914,6 +914,7 @@ const Api = (() => {
       setContractDates: (dates) => req("PUT", `${t()}/program/contract-dates`, dates),
       recordOutcome: (caseId, body) => req("POST", `${t()}/cases/${caseId}/outcome`, body),
       fwa: (caseId, body) => req("POST", `${t()}/cases/${caseId}/fwa`, body),
+      fwaReviewers: (caseId) => req("GET", `${t()}/cases/${caseId}/fwa/reviewers`),
       submitDeliverable: (p) => req("POST", `${t()}/deliverables`, p),
       requestDeliverable: (name, contract_ref) => req("POST", `${t()}/deliverables/request`, { name, contract_ref }),
       calls: (caseId) => req("GET", `${t()}/cases/${caseId}/calls`),

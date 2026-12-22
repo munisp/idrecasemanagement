@@ -907,6 +907,7 @@ func (s *server) escalationTrigger(r *http.Request, tenant, caseID string, dispu
 		  'status','REPORTED','reason',$2::text,'reported_by','system','reported_at',$3::text)) || details
 		WHERE id::text=$1 AND NOT (details ? 'fwa')`, sanitizeTenant(tenant)), caseID, detail, time.Now().UTC().Format(time.RFC3339))
 	s.caseAlertAll(r, tenant, caseID, "ESCALATION", detail, "#/cases/"+caseID)
+	s.fwaReportMail(tenant, caseID, s.caseNumberOf(r.Context(), tenant, caseID), "idre (automatic, $1,000,000 or more)", detail)
 }
 
 // canonStatus finds v in the program's status list ignoring case and returns
