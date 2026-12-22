@@ -18,7 +18,7 @@ ALTER TABLE public.share_link_visits
     ADD COLUMN IF NOT EXISTS verified_at   timestamptz,
     ADD COLUMN IF NOT EXISTS trace_code    text,
     ADD COLUMN IF NOT EXISTS detail        text;
-CREATE UNIQUE INDEX IF NOT EXISTS share_link_visits_trace ON public.share_link_visits (trace_code) WHERE trace_code IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS share_link_visits_trace ON public.share_link_visits (trace_code) WHERE trace_code IS NOT NULL AND action = 'view';
 
 -- A recipient's approval, or request for changes, through a link.
 CREATE TABLE IF NOT EXISTS public.share_link_decisions (

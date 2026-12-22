@@ -43,9 +43,9 @@ func stampFace(bold bool, size float64) font.Face {
 	return face
 }
 
-// traceTint: how dark the hidden code is on white (255 -> about 246). Invisible at a glance,
+// traceTint: how dark the hidden code is on white (255 -> about 245). Invisible at a glance,
 // recoverable by revealTrace even after JPEG compression and resizing.
-const traceTint = 16
+const traceTint = 10
 
 // stampViewerPage returns the page picture with the identity tiled over it (when identity has
 // lines) and the trace code hidden in it (when trace is set).

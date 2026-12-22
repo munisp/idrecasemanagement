@@ -259,7 +259,7 @@ func (s *server) shareAlert(r *http.Request, g *shareGrant, what string, v share
 		body += ": " + detail
 	}
 	if n, err := s.rds.incrExpire(key, window); err != nil || n <= limit {
-		s.sendShareAlert(r, g, creator, "SHARE_"+strings.ToUpper(strings.ReplaceAll(what, " ", "_")), body)
+		s.sendShareAlert(r, g, creator, shareAlertType(what), body)
 	}
 	// Unusual use: five or more addresses, or ten or more downloads, within the hour.
 	var ips, downloads int
@@ -275,6 +275,23 @@ func (s *server) shareAlert(r *http.Request, g *shareGrant, what string, v share
 			s.sendShareAlert(r, g, creator, "SHARE_UNUSUAL", msg)
 		}
 	}
+}
+
+// shareAlertType: the notification type for an alert's wording.
+func shareAlertType(what string) string {
+	switch {
+	case what == "opened":
+		return "SHARE_OPENED"
+	case what == "downloaded":
+		return "SHARE_DOWNLOADED"
+	case strings.Contains(what, "captured"):
+		return "SHARE_CAPTURE"
+	case strings.Contains(what, "approved"):
+		return "SHARE_APPROVED"
+	case strings.Contains(what, "changes"):
+		return "SHARE_CHANGES_REQUESTED"
+	}
+	return "SHARE_ALERT"
 }
 
 func (s *server) sendShareAlert(r *http.Request, g *shareGrant, creator, typ, body string) {
