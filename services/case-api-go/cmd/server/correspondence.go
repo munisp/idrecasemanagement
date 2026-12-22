@@ -1362,8 +1362,8 @@ func (s *server) autoShareLink(r *http.Request, tenant, caseID, kind, objectKey 
 		p.Subject = "system"
 	}
 	if _, err := s.db.Exec(r.Context(), `
-		INSERT INTO public.share_links (token, tenant, case_id, kind, object_key, expires_at, max_uses, max_files, created_by)
-		VALUES ($1,$2,$3,$4, nullif($5,''), now() + interval '7 days', $7, $7, $6)`,
+		INSERT INTO public.share_links (token, tenant, case_id, kind, object_key, expires_at, max_uses, max_files, created_by, watermark)
+		VALUES ($1,$2,$3,$4, nullif($5,''), now() + interval '7 days', $7, $7, $6, $4 = 'download')`,
 		token, tenant, caseID, kind, objectKey, p.Subject, shareLinkUses(kind, 10)); err != nil {
 		return "/s/" + token
 	}

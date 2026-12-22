@@ -184,9 +184,11 @@ const ShareViews = (() => {
             const f = await Api.shared.view(token, doc);
             const url = URL.createObjectURL(f.blob);
             const isImg = (f.blob.type || "").startsWith("image/");
+            // A view-only link answers with page pictures in a plain page: show it in a frame that may run nothing.
+            const isPage = (f.blob.type || "").startsWith("text/html");
             document.getElementById("sh-viewer").innerHTML = isImg
               ? `<img src="${url}" alt="${esc(f.name)}" style="max-width:100%;margin-top:12px;border:1px solid var(--line,#e5e7eb)">`
-              : `<iframe src="${url}" title="${esc(f.name)}" style="width:100%;height:75vh;margin-top:12px;border:1px solid var(--line,#e5e7eb)"></iframe>`;
+              : `<iframe src="${url}" title="${esc(f.name)}"${isPage ? ' sandbox=""' : ""} style="width:100%;height:75vh;margin-top:12px;border:1px solid var(--line,#e5e7eb)"></iframe>`;
           } else if (b.classList.contains("sh-dl")) {
             await Api.shared.download(token, doc);
           } else if (b.classList.contains("sh-all")) {
