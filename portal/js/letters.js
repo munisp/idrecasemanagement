@@ -375,6 +375,57 @@ const Letters = (() => {
   const FE_REVIEW = [["coding", "Coding review only"], ["medical", "Medical review only"], ["both", "Coding and medical review"]];
   const feMoney = (c) => (c ? (c / 100).toFixed(2) : "");
   const feCents = (v) => { v = String(v || "").replace(/[$,\s]/g, ""); if (!v) return 0; const n = Number(v); return Number.isFinite(n) ? Math.round(n * 100) : NaN; };
+  // The office's Estimated Cost Matrix (client email 2026-12-21; case-api cost_matrix.go): hours per position by
+  // dispute reason and size band, times each position's hourly rate.
+  const FE_POS = [["coder", "Coder"], ["attorney", "Attorney"], ["physician", "Physician"], ["nurse", "Nurse"], ["admin", "Admin"]];
+  const FE_REASON = [["underpayment_overpayment", "Underpayment & Overpayment"], ["inpatient_drg", "Inpatient - DRG component"], ["medical_necessity", "Medical Necessity"]];
+  function feMxRow(r = {}, ro = "") {
+    const h = r.hours || {};
+    return `<tr class="fe-mx"><td><select name="reason" aria-label="Dispute reason"${ro}><option value="">Choose…</option>${FE_REASON.map(([k, l]) => `<option value="${k}"${r.reason === k ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></td>
+      <td><input name="claims" inputmode="numeric" placeholder="no limit" value="${r.claims_up_to || ""}" aria-label="Claims up to"${ro} /></td>
+      <td><input name="amount" class="fe-mx-amt" inputmode="decimal" placeholder="no limit" value="${feMoney(r.amount_up_to_cents)}" aria-label="Disputed amount up to ($)"${ro} /></td>
+      ${FE_POS.map(([k, l]) => `<td><input name="h_${k}" inputmode="decimal" value="${h[k] || ""}" aria-label="${l} hours"${ro} /></td>`).join("")}
+      <td class="fe-mx-cost"></td>
+      <td>${ro ? "" : `<button type="button" class="mini ghost" onclick="const f=this.form;this.closest('tr').remove();Letters.feMxCalc(f)">Remove</button>`}</td></tr>`;
+  }
+  function feMatrixHtml(mx, ro, canEdit) {
+    mx = mx || {}; const rates = mx.rates || {};
+    return `<fieldset class="ls-group fe-mx-group" id="fe-matrix" oninput="Letters.feMxCalc(this.form)"><legend>Estimated Cost Matrix (full review cost estimate)</legend>
+      <p class="muted">On a case, the suggested cost estimate is the row for the dispute's reason and size: each position's hours times its hourly rate. The reason comes from the Dispute Summary (a medical-only review is Medical Necessity; inpatient claims are Inpatient - DRG). A dispute takes the first band of its reason that holds both its number of claims and its disputed amount. Leave both limits blank on the last band of each reason. The case page lists every row, so the Admin can pick another.</p>
+      <label>Rates label<input name="mx_label" maxlength="60" placeholder="e.g. 2026 rates" value="${esc(mx.rates_label || "")}"${ro} /></label>
+      <div class="fe-mx-rates">${FE_POS.map(([k, l]) => `<label>${l} ($ an hour)<input name="mx_rate_${k}" inputmode="decimal" value="${feMoney(rates[k])}"${ro} /></label>`).join("")}</div>
+      <div class="fe-mx-scroll"><table class="fe-tiers fe-mx-table" data-nosearch><thead><tr><th>Dispute reason</th><th>Claims up to</th><th>Amount up to ($)</th>${FE_POS.map(([, l]) => `<th>${l} hours</th>`).join("")}<th>Estimate</th><th></th></tr></thead>
+        <tbody>${(mx.rows || []).map((r) => feMxRow(r, ro)).join("")}</tbody></table></div>
+      ${canEdit ? `<button type="button" class="mini" onclick="this.parentElement.querySelector('tbody').insertAdjacentHTML('beforeend', Letters.feMxRowHtml());">Add a row</button>` : ""}
+    </fieldset>`;
+  }
+  function feMxRowHtml() { return feMxRow(); }
+  // feMxRead: the matrix as the form holds it, and any problems; null when it is empty.
+  function feMxRead(form, bad) {
+    const num = (v) => { v = String(v || "").replace(/[$,\s]/g, ""); if (!v) return 0; const n = Number(v); return Number.isFinite(n) ? n : NaN; };
+    const rates = {};
+    FE_POS.forEach(([k, l]) => { const c = feCents(form.elements[`mx_rate_${k}`].value); if (Number.isNaN(c)) bad.push(`${l} rate: enter an amount like 138.00`); else if (c) rates[k] = c; });
+    const rows = [];
+    form.querySelectorAll("tr.fe-mx").forEach((tr, i) => {
+      const g = (n) => tr.querySelector(`[name="${n}"]`).value;
+      const hours = {}; let any = false;
+      FE_POS.forEach(([k, l]) => { const h = num(g(`h_${k}`)); if (Number.isNaN(h)) bad.push(`Matrix row ${i + 1}: ${l} hours must be a number`); else if (h) { hours[k] = h; any = true; } });
+      const claims = num(g("claims")), amount = feCents(g("amount"));
+      if (!g("reason") && !any && !claims && !amount) return;
+      if (Number.isNaN(claims) || Number.isNaN(amount) || claims % 1) { bad.push(`Matrix row ${i + 1}: enter whole claims and an amount like 50000.00`); return; }
+      rows.push({ reason: g("reason"), claims_up_to: claims, amount_up_to_cents: amount, hours });
+    });
+    const label = form.mx_label.value.trim();
+    return rows.length || Object.keys(rates).length || label ? { rates_label: label, rates, rows } : null;
+  }
+  function feMxCalc(form) {
+    if (!form) return;
+    form.querySelectorAll("tr.fe-mx").forEach((tr) => {
+      let c = 0;
+      FE_POS.forEach(([k]) => { const h = Number(tr.querySelector(`[name="h_${k}"]`).value || 0), r = feCents(form.elements[`mx_rate_${k}`].value); if (Number.isFinite(h) && !Number.isNaN(r)) c += h * r; });
+      tr.querySelector(".fe-mx-cost").textContent = c ? `$${(Math.round(c) / 100).toLocaleString(undefined, { minimumFractionDigits: 2 })}` : "";
+    });
+  }
   function feTierRow(t = {}) {
     return `<tr class="fe-tier"><td><input name="up_to" inputmode="decimal" placeholder="no limit" value="${feMoney(t.up_to_cents)}" aria-label="Disputed amount up to ($)" /></td>
       <td><input name="fee" inputmode="decimal" value="${feMoney(t.fee_cents)}" aria-label="Estimated fee ($)" /></td>
@@ -407,6 +458,7 @@ const Letters = (() => {
           <p class="muted">On a case, the suggestion uses the fee for the review the Dispute Summary asks for. Left blank, it is worked out as above.</p>
           ${FE_REVIEW.map(([k, l]) => `<label>${l} ($)<input name="rt_${k}" inputmode="decimal" value="${feMoney((c.review_type_cents || {})[k])}"${ro} /></label>`).join("")}
         </fieldset>
+        ${feMatrixHtml(c.matrix, ro, d.can_edit)}
         <fieldset class="ls-group"><legend>Limits and wording</legend>
           <label>Minimum ($, optional)<input name="min" inputmode="decimal" value="${feMoney(c.min_cents)}"${ro} /></label>
           <label>Maximum ($, optional)<input name="max" inputmode="decimal" value="${feMoney(c.max_cents)}"${ro} /></label>
@@ -416,6 +468,7 @@ const Letters = (() => {
       </form>
       ${d.updated_by ? `<p class="muted">Last changed by ${esc(d.updated_by)}, ${new Date(d.updated_at).toLocaleString()}.</p>` : ""}`;
     feShow(document.getElementById("fe-form"));
+    feMxCalc(document.getElementById("fe-form"));
   }
   function feShow(form) {
     const m = (form.querySelector('[name="method"]:checked') || {}).value || "";
@@ -429,6 +482,8 @@ const Letters = (() => {
       flat_cents: cents("flat", "Flat fee"), per_claim_cents: cents("per_claim", "Fee per claim"),
       min_cents: cents("min", "Minimum"), max_cents: cents("max", "Maximum"), note: form.note.value.trim(), tiers: [],
       review_type_cents: Object.fromEntries(FE_REVIEW.map(([k, l]) => [k, cents(`rt_${k}`, l)]).filter(([, v]) => v)) };
+    const mx = feMxRead(form, bad); // saving replaces the settings: the matrix goes with them
+    if (mx) body.matrix = mx;
     form.querySelectorAll("tr.fe-tier").forEach((tr, i) => {
       const up = feCents(tr.querySelector('[name="up_to"]').value), fee = feCents(tr.querySelector('[name="fee"]').value);
       if (Number.isNaN(up) || Number.isNaN(fee)) { bad.push(`Band ${i + 1}: enter amounts like 5000.00`); return; }
@@ -510,6 +565,6 @@ const Letters = (() => {
       UI.toast("Sent back for revisions — they have been notified"); form.note.value = "";
     } catch (e) { UI.toast(e.message, { kind: "warn" }); }
   }
-  return { askRevisions, caseSecHtml, gen, save, setMode, upload, addRow, delRow, fromCase, settingsCardHtml, saveSettings, variablesCardHtml, tvAdd, tvDel, tvReset, tvSave,
+  return { feMxCalc, feMxRowHtml, askRevisions, caseSecHtml, gen, save, setMode, upload, addRow, delRow, fromCase, settingsCardHtml, saveSettings, variablesCardHtml, tvAdd, tvDel, tvReset, tvSave,
     feeEstimateCardHtml, feShow, feAddTier, feSave };
 })();
