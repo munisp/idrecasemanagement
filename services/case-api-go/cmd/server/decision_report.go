@@ -492,6 +492,8 @@ var lsFields = map[string][]string{
 	"agency":     {"email_salutation", "salutation", "line1", "line2", "line3", "line4", "emails"}, // emails: the AHCA members' addresses (change log #18)
 	"invoice":    {"payment_note", "bank_changed_notice", "account_use_note"},
 	"remit":      {"payee", "bank", "routing", "account", "remittance_email"},
+	// How a document link in a letter or e-mail is protected (mail_links.go).
+	"mail_links": {"access", "can_download", "watermark", "days", "ask_approval", "recipients_only"},
 }
 
 // abaOK: the ABA routing number checksum.
@@ -597,6 +599,11 @@ func (s *server) putLetterSettings(w http.ResponseWriter, r *http.Request) {
 			case g == "remit" && k == "account" && (!lsDigitsRE.MatchString(v) || len(v) < 4 || len(v) > 17):
 				bad("the account number is 4 to 17 digits")
 				return
+			case g == "mail_links":
+				if msg := mailLinkSettingOK(k, v); msg != "" {
+					bad(msg)
+					return
+				}
 			case g == "agency" && k == "emails":
 				for _, e := range splitEmails(v) {
 					if !validMailbox(e) {

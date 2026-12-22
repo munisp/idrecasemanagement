@@ -321,6 +321,15 @@ const Letters = (() => {
     agency: ["The Agency's contacts", { email_salutation: "How emails to the Agency open — {agency_salutation}", salutation: "Cover letter salutation", line1: "Cover letter address line 1", line2: "Address line 2", line3: "Address line 3", line4: "Address line 4", emails: "AHCA members' e-mail addresses (comma-separated) — prefilled when a letter goes to the Agency" }],
     invoice: ["Invoice notes", { payment_note: "Payment note (bold)", bank_changed_notice: "Bank change notice (red)", account_use_note: "Account use note (red)" }],
     remit: ["Remit to (bank details)", { payee: "Payee", bank: "Bank", routing: "Routing number", account: "Account number", remittance_email: "Remittance advice email" }],
+    mail_links: ["Document links in letters and e-mails — how every link a letter or e-mail carries is protected (a message can change it when it is sent)", { access: "Who can open them", can_download: "Can they download?", watermark: "Watermark every copy", days: "Days a link works (1–90)", ask_approval: "Ask them to approve or request changes", recipients_only: "Only the people the message went to (needs a one-time code)" }],
+  };
+  // The choices for "Document links in letters and e-mails"; the first is what applies when nothing is chosen.
+  const LS_CHOICES = {
+    access: [["", "Anyone with the link (standard)"], ["public", "Anyone with the link"], ["identified", "Name and e-mail, confirmed with a one-time code"]],
+    can_download: [["", "Yes (standard)"], ["yes", "Yes"], ["no", "No — view only"]],
+    watermark: [["", "Yes (standard)"], ["yes", "Yes"], ["no", "No"]],
+    ask_approval: [["", "No (standard)"], ["yes", "Yes"], ["no", "No"]],
+    recipients_only: [["", "No (standard)"], ["yes", "Yes — a forwarded copy does not open"], ["no", "No"]],
   };
 
   function settingsCardHtml() {
@@ -344,7 +353,9 @@ const Letters = (() => {
       const [title, labels] = LS_LABELS[g];
       const ro = g === "remit" ? !d.can_edit_remit : !d.can_edit;
       return `<fieldset class="ls-group" data-group="${g}"><legend>${esc(title)}${g === "remit" ? ` <span class="muted">— Finance or an administrator changes these${d.can_edit_remit ? "" : "; numbers are masked"}</span>` : ""}</legend>
-        ${(d.fields[g] || []).map((k) => `<label>${esc(labels[k] || k)}<input name="${k}" value="${esc(set[g]?.[k] || "")}" placeholder="${esc(defFor(g, k))}"${ro ? " disabled" : ""}${k === "routing" || k === "account" ? ' inputmode="numeric" autocomplete="off"' : ""} /></label>`).join("")}
+        ${(d.fields[g] || []).map((k) => LS_CHOICES[k] && g === "mail_links" ? `<label>${esc(labels[k] || k)}<select name="${k}"${ro ? " disabled" : ""}>${LS_CHOICES[k].map(([v, l]) => `<option value="${v}"${(set[g]?.[k] || "") === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`
+          : g === "mail_links" && k === "days" ? `<label>${esc(labels[k] || k)}<input name="${k}" type="number" min="1" max="90" value="${esc(set[g]?.[k] || "")}" placeholder="7"${ro ? " disabled" : ""} /></label>`
+          : `<label>${esc(labels[k] || k)}<input name="${k}" value="${esc(set[g]?.[k] || "")}" placeholder="${esc(defFor(g, k))}"${ro ? " disabled" : ""}${k === "routing" || k === "account" ? ' inputmode="numeric" autocomplete="off"' : ""} /></label>`).join("")}
       </fieldset>`;
     }).join("");
     box.innerHTML = `<p class="muted">Blank fields use the program’s standard wording, shown greyed out. Invoices are not generated until the bank, routing and account numbers are set.</p>
@@ -356,7 +367,7 @@ const Letters = (() => {
   async function saveSettings(form) {
     const out = {};
     form.querySelectorAll("fieldset[data-group]").forEach((fs) => {
-      const inputs = [...fs.querySelectorAll("input:not([disabled])")];
+      const inputs = [...fs.querySelectorAll("input:not([disabled]), select:not([disabled])")];
       if (!inputs.length) return;
       out[fs.dataset.group] = Object.fromEntries(inputs.map((i) => [i.name, i.value.trim()]));
     });

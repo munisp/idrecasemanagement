@@ -673,6 +673,10 @@ func (s *server) shareIdentify(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "enter your full name and a valid e-mail address"})
 		return
 	}
+	if !shareRecipientOK(g, in.Email) {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "this link opens only for the people it was sent to: use the address the message came to, or ask the sender for your own link"})
+		return
+	}
 	secretB := make([]byte, 24)
 	_, _ = rand.Read(secretB)
 	secret := hex.EncodeToString(secretB)
