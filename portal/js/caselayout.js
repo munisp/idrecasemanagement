@@ -218,14 +218,17 @@ const CaseLayout = (() => {
   function documents(id, docs) {
     const mayMove = Auth.can("CASE_MANAGER", "FEDERAL_ADMIN", "PLATFORM_ADMIN");
     const mayVersion = Auth.can("CASE_MANAGER", "PM", "ATTORNEY", "CODER", "NURSE_PHYSICIAN", "QA", "FINANCE", "TENANT_ADMIN", "FEDERAL_ADMIN", "PLATFORM_ADMIN");
-    const mayShare = mayVersion; // sharing by secure link sits with the documents, not only under Letters & email
+    const mayShare = mayVersion;
+    // Who may clear an analysis's findings (doc_review.go docReviewRoles), here on the case as on the Doc review page.
+    const mayAck = Auth.can("CASE_MANAGER", "ARBITRATOR", "CODER", "NURSE_PHYSICIAN", "DOCTOR", "FEDERAL_ADMIN", "PLATFORM_ADMIN", "PM", "TENANT_ADMIN");
+    const toCheck = docs.filter((d) => d.analysis_status === "ANALYZED_WITH_FINDINGS" && !d.sealed).length; // sharing by secure link sits with the documents, not only under Letters & email
     const byFolder = {};
     docs.forEach((d) => { (byFolder[d.folder || "GENERAL"] = byFolder[d.folder || "GENERAL"] || []).push(d); });
     const analysis = (d) => {
       if (d.sealed) return `<span class="muted">sealed</span>`;
       if (String(d.uploaded_by || "").startsWith("lettergen:")) return `<span class="muted">Generated letter</span>`;
       if (!d.analysis_status) return `<span class="muted">—</span>`;
-      if (/^ANALYZED/.test(d.analysis_status)) return `<span class="doc-type">${esc(sentence(d.doc_type || "read"))}</span>${d.analysis_status !== "ANALYZED" ? ` <span class="badge warn" title="Some values need checking">check</span>` : ""}`;
+      if (/^ANALYZED/.test(d.analysis_status)) return `<span class="doc-type">${esc(sentence(d.doc_type || "read"))}</span>${d.analysis_status !== "ANALYZED" ? ` <span class="badge warn" title="Some values need checking">check</span>${mayAck ? ` <button type="button" class="mini" data-ack="${d.doc_id}" title="You checked what was read from it: clears the suggestion to review it" onclick="Views.docAckCase('${id}','${d.doc_id}',this)">Mark reviewed</button>` : ""}` : ""}`;
       return `<span class="muted">${esc(sentence(d.analysis_status))}</span>`;
     };
     const rows = (items) => items.map((d) => `<tr>
@@ -245,6 +248,7 @@ const CaseLayout = (() => {
       <div class="case-card-head"><h3>Documents <span class="muted">${docs.length || ""}</span></h3>
         <div class="actions">${docs.length ? `<button type="button" class="mini" onclick="Views.downloadZip('${id}')">Download all (zip)</button>` : ""}
           ${mayShare && docs.length ? `<button type="button" class="mini" onclick="Views.shareDocs('${id}')">Share by secure link…</button>` : ""}
+          ${mayAck && toCheck > 1 ? `<button type="button" class="mini" data-ack-all onclick="Views.docAckAll('${id}', this)">Mark all ${toCheck} checked documents reviewed</button>` : ""}
           <button type="button" class="mini primary" onclick="CaseLayout.toggleUpload()">Upload a document</button></div></div>
       ${mayShare ? `<div id="case-share-out"></div>` : ""}
       <form id="up" class="upload case-upload" hidden>
