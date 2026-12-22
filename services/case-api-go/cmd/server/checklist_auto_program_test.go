@@ -78,12 +78,29 @@ func TestProgCheckDecideHolds(t *testing.T) {
 	}
 	// Documents disagree: the engine's items wait for a person.
 	f = flFacts(cfg, eligibilityInput{ProviderType: "physician", DisputedAmountCents: 286200, FinalDeterminationAt: "2026-11-30"})
-	f.elig.unsure = []string{"documents disagree on disputed amount"}
+	// An EOB read as one claim's amount ($1,684) on a $2,862 dispute: both clear $500, so nothing waits.
+	f.elig.conflicts = map[string][]any{"disputed_amount_cents": {float64(168400)}}
 	got = progCheckDecide(flItems, f)
 	for _, it := range []string{thr, win, none} {
-		if got[it].ok {
-			t.Errorf("%q must wait when the documents disagree", it)
+		if !got[it].ok {
+			t.Errorf("%q should tick when the disputed amount in doubt still clears the threshold", it)
 		}
+	}
+	// One that does not clear it: the threshold (and so "no reason") wait; the window is not in doubt.
+	f.elig.conflicts = map[string][]any{"disputed_amount_cents": {float64(100)}}
+	got = progCheckDecide(flItems, f)
+	if got[thr].ok || got[none].ok || !got[win].ok {
+		t.Errorf("amount doubt below threshold: threshold %v, no-reason %v, window %v", got[thr].ok, got[none].ok, got[win].ok)
+	}
+	// The determination date in doubt: the window waits.
+	f.elig.conflicts = map[string][]any{"final_determination_at": {"2024-01-01"}}
+	if progCheckDecide(flItems, f)[win].ok {
+		t.Error("window must wait when a document disagrees on the determination date")
+	}
+	// An inferred provider type: the threshold waits.
+	f.elig.conflicts, f.elig.inferred = nil, true
+	if progCheckDecide(flItems, f)[thr].ok {
+		t.Error("threshold must wait on an inferred provider type")
 	}
 	// Missing provider type: same.
 	f = flFacts(cfg, eligibilityInput{DisputedAmountCents: 286200, FinalDeterminationAt: "2026-11-30"})
