@@ -426,6 +426,21 @@ func (s *server) fwaAction(w http.ResponseWriter, r *http.Request) {
 		for _, k := range []string{"reviewer_agrees", "reviewer_findings", "reviewed_at"} {
 			delete(cur, k)
 		}
+		// The reviewer is independent of the case, so not on it: name them on its review team, which lets a
+		// Nurse Reviewer / Physician open the case (casescope.go). A replaced reviewer comes off it again when this
+		// review put them there (reviewer_on_team).
+		if old, _ := cur["reviewer_id"].(string); old != "" && old != pick.ID {
+			if added, _ := cur["reviewer_on_team"].(bool); added {
+				_, _ = s.db.Exec(r.Context(), `DELETE FROM public.case_review_team WHERE tenant=$1 AND case_id=$2 AND user_id=$3`, tenant, caseID, old)
+			}
+		}
+		tag, err := s.db.Exec(r.Context(), `INSERT INTO public.case_review_team (tenant, case_id, user_id, role, added_by) VALUES ($1,$2,$3,'NURSE_PHYSICIAN',$4)
+			ON CONFLICT (tenant, case_id, user_id) DO NOTHING`, tenant, caseID, pick.ID, displayName(p)+" (fraud review)")
+		if err != nil {
+			http.Error(w, `{"error":"could not give the reviewer access to the case"}`, http.StatusInternalServerError)
+			return
+		}
+		cur["reviewer_on_team"] = tag.RowsAffected() == 1 || (cur["reviewer_id"] == pick.ID && cur["reviewer_on_team"] == true)
 		cur["status"], cur["reviewer"], cur["reviewer_id"], cur["assigned_by"], cur["assigned_at"] = "UNDER_REVIEW", pick.Username, pick.ID, displayName(p), now
 		cn := s.caseNumberOf(r.Context(), tenant, caseID)
 		msg := fmt.Sprintf("Case %s: the PM asks you to review suspected fraud, waste or abuse as the independent reviewer", cn)
