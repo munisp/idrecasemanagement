@@ -96,6 +96,9 @@ func (s *server) previewCorrespondence(w http.ResponseWriter, r *http.Request) {
 		body += "\n\nSecure upload link: " + upload
 	}
 	carries := ""
+	if tpl.Key == filingFormsTemplate && strings.Contains(body, "{download_link}") {
+		body = strings.ReplaceAll(body, "{download_link}", s.filingFormsURL())
+	}
 	if in.AutoDownload || strings.Contains(body, "{download_link}") {
 		carries = s.downloadLinkCarries(r, tenant, caseID, tpl.Key)
 		link := "[secure download link — created when the email is sent]"

@@ -432,6 +432,10 @@ func (s *server) draftCorrespondence(w http.ResponseWriter, r *http.Request) {
 		}
 		docLinks = append(docLinks, "- "+fn+": "+l)
 	}
+	// The "how to submit" email's download link is the program's filing forms, not a case document (2026-12-22).
+	if tpl.Key == filingFormsTemplate && strings.Contains(body, "{download_link}") {
+		body = strings.ReplaceAll(body, "{download_link}", s.filingFormsURL())
+	}
 	// Auto-download (G9): {download_link} pins a download link to the case's
 	// latest generated document (determination letter, notice) — the sender
 	// never hunts the document panel for a URL.

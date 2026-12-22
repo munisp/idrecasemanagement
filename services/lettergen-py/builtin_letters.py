@@ -883,7 +883,22 @@ ELIG_REASON_TEXT = {
 }
 
 
-def _stage_letter(ctx: dict, logo: bytes | None, to: dict, title: str) -> Letter:
+def _service_lines(ctx: dict) -> list[str]:
+    """The Date(s) of Service and Member Name(s) lines of the office's RFI header, from the case's claims. A long list
+    is summed up (a range of dates, a count of members) so the header stays a header."""
+    dates = sorted({c[4] for c in ctx.get("claims") or [] if c[4]})
+    names = sorted({" ".join(x for x in (c[5] or "", c[6] or "") if x).strip() for c in ctx.get("claims") or []} - {""})
+    out = []
+    if dates:
+        fmt = lambda d: d.strftime("%m/%d/%Y") if hasattr(d, "strftime") else str(d)  # noqa: E731
+        out.append("Date(s) of Service: " + (", ".join(fmt(d) for d in dates) if len(dates) <= 6
+                                             else f"{fmt(dates[0])} to {fmt(dates[-1])} ({len(dates)} dates)"))
+    if names:
+        out.append("Member Name(s): " + (", ".join(names) if len(names) <= 6 else f"{len(names)} members, as listed on the claims"))
+    return out
+
+
+def _stage_letter(ctx: dict, logo: bytes | None, to: dict, title: str, extra: list[str] | None = None) -> Letter:
     L = ctx["letters"]
     d = Letter(ctx, header_line=ctx["case_number"], logo=logo)
     d.para(long_date(ctx["today"]), align=WD_ALIGN_PARAGRAPH.LEFT)
@@ -891,7 +906,9 @@ def _stage_letter(ctx: dict, logo: bytes | None, to: dict, title: str) -> Letter
     d.para(f"RE: {title}", bold=True, align=WD_ALIGN_PARAGRAPH.LEFT, space_after=0)
     d.para(f"Case Number: {ctx['case_number']}", bold=True, align=WD_ALIGN_PARAGRAPH.LEFT, space_after=0)
     d.para(f"Provider: {ctx['provider']['name']}", align=WD_ALIGN_PARAGRAPH.LEFT, space_after=0)
-    d.para(f"Health Plan: {ctx['plan']['name']}", align=WD_ALIGN_PARAGRAPH.LEFT)
+    d.para(f"Health Plan: {ctx['plan']['name']}", align=WD_ALIGN_PARAGRAPH.LEFT, space_after=0 if extra else None)
+    for i, line in enumerate(extra or []):
+        d.para(line, align=WD_ALIGN_PARAGRAPH.LEFT, space_after=0 if i < len(extra) - 1 else None)
     d.para(f"Dear {to.get('contact') or to['name']}:", align=WD_ALIGN_PARAGRAPH.LEFT)
     return d
 
@@ -1016,7 +1033,8 @@ def build_rfi(ctx, logo):
         raise LetterDataMissing("there is no request for information with items on this case: create the request "
                                 "first (Document requests on the case)")
     to = ctx["plan"] if (rfi.get("side") or "").upper() in ("HEALTH_PLAN", "PLAN") else ctx["provider"]
-    d = _stage_letter(ctx, logo, to, "Request for Additional Documentation")
+    # The office's RFI header also names the dates of service and the members (Dec 2026 templates).
+    d = _stage_letter(ctx, logo, to, "Request for Additional Documentation", _service_lines(ctx))
     # Wording of the office's Request for Additional Information letter (Dec 2026).
     d.para(f"After a review of the dispute documentation for case {ctx['case_number']}, it has been determined by "
            f"{L['org_name']} ({org}) that this case requires the additional information listed below to continue our "
