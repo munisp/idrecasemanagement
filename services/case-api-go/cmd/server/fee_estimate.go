@@ -44,6 +44,9 @@ type feeEstimateConfig struct {
 	// Client feedback 2026-12-19 #3: a full review fee by the type of review (coding, medical, both). When the case's
 	// Dispute Summary names its review type and a figure is set for it, that figure is the suggested estimate.
 	ReviewTypeCents map[string]int64 `json:"review_type_cents,omitempty"`
+	// Client email 2026-12-21: the office's Estimated Cost Matrix (cost_matrix.go). When set, the suggested cost
+	// estimate on a case is its row's figure, and the case page lists every row.
+	Matrix *costMatrix `json:"matrix,omitempty"`
 }
 
 const feeEstimateDefaultNote = "This is a preliminary estimate. If the dispute is eligible, the Cost Estimate letter gives the official figure."
@@ -71,6 +74,7 @@ func (c *feeEstimateConfig) problems() []string {
 		}
 		amt("The "+k+" review fee", v)
 	}
+	out = append(out, c.Matrix.problems()...)
 	if len(c.Note) > 600 {
 		out = append(out, "The note is too long (600 characters at most)")
 	}
@@ -272,6 +276,7 @@ func (s *server) publicFeeEstimate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg.Note = cfg.note()
+	cfg.Matrix = nil // the office's rates and hours are internal: the filing forms get the calculator only
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, cfg)
 }
@@ -316,6 +321,22 @@ func (s *server) costEstimateSuggestion(w http.ResponseWriter, r *http.Request) 
 	cfg, _, _ := s.feeEstimateSettings(r.Context(), tenant)
 	fee, basis, ok := cfg.suggest(claims, disputed, reviewType)
 	out := map[string]any{"available": ok, "review_type": reviewType, "claims": claims}
+	if m := cfg.Matrix; m != nil && len(m.Rows) > 0 {
+		// The office's Estimated Cost Matrix comes first: the row for this dispute's reason and size.
+		var services string
+		_ = s.db.QueryRow(r.Context(), `SELECT coalesce(string_agg(type_of_service, ' '), '') FROM public.case_claims
+			WHERE tenant=$1 AND case_id::text=$2`, tenant, caseID).Scan(&services)
+		var providerType string
+		if in, err := s.deriveEligibilityInput(r, tenant, caseID); err == nil {
+			providerType = in.ProviderType
+		}
+		reason := matrixReason(reviewType, inpatientClaims(providerType, services))
+		out["matrix"], out["matrix_reason"] = m.matrixRows(), costMatrixLabel(costMatrixReasons, reason)
+		if i, found := m.pick(reason, claims, disputed); found {
+			fee, basis, ok = m.cost(m.Rows[i]), "the Estimated Cost Matrix ("+m.rowLabel(i)+")", true
+			out["available"], out["matrix_row"] = true, i
+		}
+	}
 	if ok {
 		out["cents"], out["basis"] = fee, basis
 	}
