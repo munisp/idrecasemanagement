@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -70,6 +71,12 @@ func (s *server) requestLetterGen(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// One letter at a time (2026-12-22: eleven clicks made eleven copies of one decision letter in QA): refuse while
+	// the same letter on this case was asked for moments ago, or a copy of it still waits in the QA queue.
+	if msg := s.letterRepeat(r.Context(), tenant, caseID, key); msg != "" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": msg})
+		return
+	}
 	// The decision letter needs the Decision report's outcome and amounts: say which is missing now (2026-12-22).
 	if key == "final_order_rationale" {
 		if gap := s.decisionLetterGap(r.Context(), tenant, caseID); gap != "" {
@@ -127,4 +134,25 @@ func (s *server) enqueueLetter(r *http.Request, tenant, caseID, caseNumber, key,
 	s.logActivity(r.Context(), tenant, caseID, "LETTER_REQUESTED",
 		fmt.Sprintf("Letter generation requested by %s — template %s", by, key))
 	return nil
+}
+
+// letterRequestWindow is how long a letter request counts as still being made: lettergen lands one in seconds.
+const letterRequestWindow = 90 * time.Second
+
+// letterRepeat says why another request for this letter on this case would only make a duplicate, or "".
+func (s *server) letterRepeat(ctx context.Context, tenant, caseID, key string) string {
+	var pending int
+	_ = s.db.QueryRow(ctx, `SELECT count(*) FROM public.qa_reviews WHERE tenant=$1 AND case_id=$2 AND artifact=$3 AND status='PENDING'`,
+		tenant, caseID, key).Scan(&pending)
+	if pending > 0 {
+		return "this letter is already waiting in the QA queue — open it there, or send it back to make a new one"
+	}
+	var ago *float64
+	_ = s.db.QueryRow(ctx, fmt.Sprintf(`SELECT extract(epoch FROM now()-max(created_at))::float8 FROM tenant_%s.outbox
+		WHERE key=$1 AND payload->>'type'='letter.requested' AND payload->>'template'=$2`, sanitizeTenant(tenant)),
+		caseID, key).Scan(&ago)
+	if ago != nil && *ago >= 0 && *ago < letterRequestWindow.Seconds() {
+		return fmt.Sprintf("this letter was asked for %d seconds ago and is still being made — it appears under Documents and in the QA queue shortly; if it does not, try again in a minute", int(*ago))
+	}
+	return ""
 }
