@@ -64,8 +64,9 @@ const ShareViews = (() => {
         const a = box.querySelector('input[name="access"]:checked')?.value;
         box.querySelector(".sh-orgs").hidden = a !== "restricted";
         box.querySelector(".sh-open").hidden = a === "restricted";
-        box.querySelector(".sh-pw").hidden = a === "restricted";
-        box.querySelector(".sh-ask").hidden = a === "public";
+        // .mfield sets its own display, so "hidden" alone would not hide it.
+        box.querySelector(".sh-pw").style.display = a === "restricted" ? "none" : "";
+        box.querySelector(".sh-ask").style.display = a === "public" ? "none" : "";
       };
       box.addEventListener("change", sync);
       sync();
@@ -247,7 +248,7 @@ const ShareViews = (() => {
             const code = box.querySelector(".tr-code").value.trim();
             const r = await Api.program.shareTrace(code);
             box.querySelector(".tr-out").innerHTML = `<table class="table compact"><tbody>
-              <tr><th>Who</th><td>${esc(r.name || "")}${r.email ? ` &lt;${esc(r.email)}&gt;` : ""}${r.org ? ` · ${esc(r.org)}` : ""}</td></tr>
+              <tr><th>Who</th><td>${esc(r.name || (r.email ? "" : r.viewer || "someone with the link"))}${r.email ? ` &lt;${esc(r.email)}&gt;` : ""}${r.org ? ` · ${esc(r.org)}` : ""}</td></tr>
               <tr><th>When</th><td>${when(r.viewed_at)}</td></tr><tr><th>From</th><td>${esc(r.ip || "")}</td></tr>
               <tr><th>Document</th><td>${esc(r.document || "")}</td></tr><tr><th>Case</th><td>${esc(r.case_number || "")}</td></tr>
               <tr><th>Link</th><td>${esc(r.link || "")}</td></tr></tbody></table>`;
@@ -262,7 +263,7 @@ const ShareViews = (() => {
   async function versions(caseId, docId) {
     try {
       const r = await Api.cases.docVersions(caseId, docId);
-      const rows = (r.versions || []).map((v) => `<tr><td>v${v.version}${v.current ? " (current)" : ""}</td><td>${esc(v.filename || "")}</td><td>${esc(v.uploaded_by || "")}<div class="muted">${when(v.uploaded_at)}</div></td>
+      const rows = (r.versions || []).map((v) => `<tr><td>v${v.version}${v.current ? " (current)" : ""}</td><td>${esc(v.filename || "")}</td><td>${typeof CaseLayout !== "undefined" ? CaseLayout.who(v.uploaded_by) : esc(v.uploaded_by || "")}<div class="muted">${when(v.uploaded_at)}</div></td>
         <td>${v.current ? "" : `<button type="button" class="mini ghost" onclick="ShareViews.versionDownload('${caseId}','${docId}',${v.version},'${esc(v.filename || "document")}')">Download</button>`}</td></tr>`).join("");
       await UI.modal({ title: "Versions", wide: true, submitLabel: "Close",
         html: `<table class="table compact"><thead><tr><th>Version</th><th>File</th><th>Uploaded</th><th></th></tr></thead><tbody>${rows}</tbody></table>` });

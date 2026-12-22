@@ -352,5 +352,5 @@ const CaseLayout = (() => {
     }
   }
 
-  return { header, filedWithChip, story, moreMenu, nextStep, showSteps, documents, toggleUpload, timeline, tabs, select, reveal, distribute, markTabs, bind };
+  return { header, filedWithChip, story, moreMenu, nextStep, showSteps, documents, toggleUpload, timeline, tabs, select, reveal, distribute, markTabs, bind, who };
 })();
