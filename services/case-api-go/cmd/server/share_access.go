@@ -784,6 +784,22 @@ func (s *server) serveSharedView(w http.ResponseWriter, r *http.Request, g *shar
 		writeJSON(w, http.StatusUnsupportedMediaType, map[string]any{"error": "this file cannot be shown in the browser" + map[bool]string{true: " — download it instead", false: ""}[v.CanDownload]})
 		return
 	}
+	// View only: show page pictures, never the file itself (a browser's PDF viewer offers Download and Print).
+	if !v.CanDownload && strings.HasPrefix(ct, "application/pdf") {
+		pages, total, err := renderPDFPages(raw)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]any{"error": "the document could not be shown: " + err.Error()})
+			return
+		}
+		s.recordShareVisit(r, g, "view", v)
+		s.logActivity(r.Context(), g.Tenant, g.CaseID, "SHARE_VIEW", fmt.Sprintf("%q viewed (view only) through a secure link by %s", d.name, v.Label))
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src data:; style-src 'unsafe-inline'; frame-ancestors 'self'")
+		w.Header().Set("Cache-Control", "private, no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write([]byte(viewOnlyPage(d.name, s.shareCaseNumber(r.Context(), g), pages, total)))
+		return
+	}
 	s.recordShareVisit(r, g, "view", v)
 	s.logActivity(r.Context(), g.Tenant, g.CaseID, "SHARE_VIEW", fmt.Sprintf("%q viewed through a secure link by %s", d.name, v.Label))
 	w.Header().Set("Content-Type", ct)
