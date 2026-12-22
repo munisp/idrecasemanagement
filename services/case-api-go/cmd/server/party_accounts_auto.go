@@ -21,6 +21,25 @@ import (
 	"strings"
 )
 
+// sideAccountPossible: the side has a portal account, or can be given one (a usable email and a portal that lists
+// the case for it). Nothing is created.
+func (s *server) sideAccountPossible(r *http.Request, tenant, caseID, side string) bool {
+	pc := s.sideContact(r.Context(), tenant, caseID, side)
+	if pc.org != "" {
+		return true
+	}
+	if !validMailbox(strings.ToLower(strings.TrimSpace(pc.email))) {
+		return false
+	}
+	var filer string
+	_ = s.db.QueryRow(r.Context(), fmt.Sprintf(`SELECT upper(coalesce(details->>'filing_party_type','PROVIDER')) FROM tenant_%s.cases WHERE id::text=$1`,
+		sanitizeTenant(tenant)), caseID).Scan(&filer)
+	if filer != "HEALTH_PLAN" {
+		filer = "PROVIDER"
+	}
+	return side == "HEALTH_PLAN" || (side == "PROVIDER" && strings.EqualFold(filer, side))
+}
+
 // ensureSideAccount returns the side's portal org ("tpa:<id>" / "plan:<id>"), creating and linking one when the side
 // has none; "" when it can't (no usable email, a side with no portal, or creation failed).
 func (s *server) ensureSideAccount(r *http.Request, tenant, caseID, side string) string {
