@@ -5140,7 +5140,8 @@ const Views = (() => {
         ${qaTrackRecord(d.template_stats)}
         ${recipientsHtml}
         ${qaUnfilledHtml(d)}
-        ${isLetter && (d.documents || []).length ? `<div class="qa-letter" id="qa-letter-view"><p class="muted">Loading the letter as it will print…</p></div>` : ""}
+        ${isLetter && (d.documents || []).length ? `<div class="qa-letter" id="qa-letter-view"><p class="muted">Loading the letter as it will print…</p></div>
+          <div class="qa-actions qa-actions-foot">${qaActionsHtml(d, qaId, isNote, isLetter)}</div>` : ""}
         <div class="qa-sheet">${bodyHtml}</div>
         ${!isLetter && (d.documents || []).length ? `<div class="qa-carries"><b>This email's link carries</b>
           <ul class="sent-docs">${d.documents.map((x) => `<li><button type="button" class="linkish" data-name="${esc(x.filename)}" onclick="Views.previewCaseDoc('${esc(d.case_id)}','${x.doc_id}', this.dataset.name)">${esc(x.filename || "document")}</button></li>`).join("")}</ul></div>` : ""}`;
