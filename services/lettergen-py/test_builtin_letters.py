@@ -194,6 +194,20 @@ class StageLetters(unittest.TestCase):
         self.assertEqual(bl.long_date("2025-03-03"), "March 3, 2025")
 
 
+class ServiceLinesTest(unittest.TestCase):
+    def test_rfi_header_lines(self):
+        import datetime as dt
+        c = lambda n, d, f, l: (n, "99285", 0, 0, d, f, l)  # noqa: E731
+        ctx = {"claims": [c("1", dt.date(2026, 10, 3), "Lena", "Okafor"), c("2", dt.date(2026, 10, 14), "Marcus", "Hale"),
+                          c("3", dt.date(2026, 10, 3), "Lena", "Okafor")]}
+        self.assertEqual(bl._service_lines(ctx), ["Date(s) of Service: 10/03/2026, 10/14/2026",
+                                                  "Member Name(s): Lena Okafor, Marcus Hale"])
+        many = {"claims": [c(str(i), dt.date(2026, 1, i + 1), f"P{i}", "X") for i in range(9)]}
+        self.assertEqual(bl._service_lines(many), ["Date(s) of Service: 01/01/2026 to 01/09/2026 (9 dates)",
+                                                   "Member Name(s): 9 members, as listed on the claims"])
+        self.assertEqual(bl._service_lines({"claims": []}), [])
+
+
 if __name__ == "__main__":
     unittest.main()
 

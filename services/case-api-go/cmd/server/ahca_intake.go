@@ -360,12 +360,11 @@ func (s *server) activatePaidIntakeFor(r *http.Request, tenant, caseID string, t
 	s.tellRespondentOpened(r.Context(), tenant, caseID)
 }
 
-// sendIntakeLinks mints the filing-instructions download link and the
+// sendIntakeLinks links the filing instructions and packet (filing_forms.go), mints the
 // upload-only packet link and emails them (with the case number) via the
 // submission_instructions template. Shared by the no-fee immediate path and
 // by activatePaidIntake's payment-gated release.
 func (s *server) sendIntakeLinks(r *http.Request, tenant, caseID, caseNumber, email string) {
-	downloadToken := s.mintShareLink(r, tenant, caseID, "download", "", 30)
 	uploadToken := s.mintShareLink(r, tenant, caseID, "upload", "", 30)
 
 	// submission_instructions has no qa_role in config (sends immediately,
@@ -377,7 +376,7 @@ func (s *server) sendIntakeLinks(r *http.Request, tenant, caseID, caseNumber, em
 		subject := s.renderTemplate(r, tenant, caseID, tpl.Subject)
 		shareBase := strings.TrimRight(s.cfg.PortalBaseURL, "/")
 		body := intakeLinksBody(s.renderTemplate(r, tenant, caseID, tpl.Body), caseNumber,
-			shareBase+"/api/share/"+downloadToken, shareBase+"/api/share/"+uploadToken)
+			s.filingFormsURL(), shareBase+"/api/share/"+uploadToken)
 		if merr := s.sendMail(tenant, []string{email}, nil, subject, body); merr == nil {
 			s.logCorrespondence(r, tenant, caseID, "OUT", tpl.Key, subject, body, []string{email}, nil, "system:ahca-intake")
 			s.logCorrespondenceInquiry(r, tenant, caseID, email, fmt.Sprintf("%s: %s", tpl.Key, subject), "system:ahca-intake")

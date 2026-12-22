@@ -1236,6 +1236,7 @@ func main() {
 	r.Post("/api/share/event", s.shareEvent)               // the view-only page reports a likely screen capture
 	r.Get("/api/share/help", s.shareHelp)                  // how to open a shared document
 	r.Get(largeVolumePolicyPath, s.largeVolumePolicy)      // the office's Large Volume Claim Disputes Policy (large_volume.go)
+	r.Get(filingFormsPath, s.filingForms)                  // the Filing Instructions + blank Filing Packet (filing_forms.go)
 
 	// Vault reveal-check oracle (no OIDC; X-Internal-Auth == VAULT_INTERNAL_TOKEN
 	// is the auth). The vault calls this before decrypting any offer — reveals
