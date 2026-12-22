@@ -65,6 +65,7 @@ type wfFacts struct {
 	ReviewInvoice    bool              // an invoice other than the initial fee exists
 	OpenInvoices     int
 	ReportSaved      bool            // the decision report has been saved
+	ReportGap        string          // what the decision letter still needs from the saved report ("" = ready)
 	Generated        map[string]bool // generated letter (lettergen template) -> a draft not rejected in QA
 	GeneratedPassed  map[string]bool // generated letter -> its latest draft passed QA (approved or sent)
 	AttorneyPassed   map[string]bool // generated letter -> its latest draft passed the Attorney's check (or QA itself)
@@ -439,8 +440,13 @@ func buildWorkflowSteps(f wfFacts) []wfStep {
 			}
 		}
 		reportFrom := len(steps)
-		add("report_save", "Write the decision letter", drafter, "report:save", f.ReportSaved,
-			"The outcome, the amounts and the rationale -- or upload the finished letter -- and save.")
+		// Written means the letter can be made from it: a saved report missing the outcome or an amount keeps this
+		// step open and says what to fill in (2026-12-22: "Generate it" failed with nothing on screen).
+		saveHint := "The outcome, the amounts and the rationale -- or upload the finished letter -- and save."
+		if f.ReportSaved && f.ReportGap != "" {
+			saveHint = "Still needed: " + f.ReportGap + "."
+		}
+		add("report_save", "Write the decision letter", drafter, "report:save", f.ReportSaved && f.ReportGap == "", saveHint)
 		add("report_generate", "Generate the decision letter", drafter, "report:final_order_rationale",
 			f.Generated["final_order_rationale"], "It goes to the Attorney for review, then to QA.")
 		for i := reportFrom; i < len(steps); i++ {
@@ -701,6 +707,9 @@ func (s *server) workflowFacts(ctx context.Context, tenant, caseID string) (wfFa
 	}
 	_ = s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM public.decision_reports WHERE tenant=$1 AND case_id=$2)`,
 		tenant, caseID).Scan(&f.ReportSaved)
+	if f.ReportSaved {
+		f.ReportGap = s.decisionLetterGap(ctx, tenant, caseID)
+	}
 	f.Generated = map[string]bool{}
 	f.GeneratedPassed = map[string]bool{}
 	f.AttorneyPassed = map[string]bool{}
