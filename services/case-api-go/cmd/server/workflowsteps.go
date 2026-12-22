@@ -245,7 +245,7 @@ func buildWorkflowSteps(f wfFacts) []wfStep {
 		add("eligibility_again", "Run the eligibility review again", "CASE_MANAGER", "eligibility", false, "")
 		closing = true // nothing after this is known until the new review
 	default:
-		add("eligibility", "Eligibility review", "CASE_MANAGER", "eligibility", f.HasElig, "Complete the Eligibility Checklist.")
+		add("eligibility", "Eligibility review", "CASE_MANAGER", "eligibility", f.HasElig, "Record the eligibility review: Eligible or Ineligible, with every reason that applies.")
 	}
 
 	estimate := wfEstimateRequested(f)
