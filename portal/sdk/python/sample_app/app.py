@@ -105,13 +105,17 @@ def file_dispute():
                       date_of_final_determination=f["final_determination"],
                       billed_cents=cents(f["billed"]), paid_cents=cents(f["paid"]), disputed_cents=cents(f["disputed"]),
                       type_of_service=f.get("type_of_service") or None)
-        signature = request.files.get("signature")
+    except ValueError as error:
+        flash(f"Check the amounts: {error}", "error")
+        return redirect(url_for("file_form"))
+    signature = request.files.get("signature")
+    try:
         details = filing_details(provider_type=f["provider_type"], health_plan=f["plan_name"].strip(), plan_type=f["plan_type"],
                                  type_of_service=f["service_kind"], claims_submitted=1,
                                  certified_by_name=f["certified_by_name"].strip(), certified_by_title=f["certified_by_title"].strip(),
                                  signature=signature.read() if signature and signature.filename else b"")
     except ValueError as error:
-        flash(f"Check the form: {error}", "error")
+        flash(f"Check the signature: {error}", "error")
         return redirect(url_for("file_form"))
     client_id = f["client_id"]
     merged = request.files.get("merged")
