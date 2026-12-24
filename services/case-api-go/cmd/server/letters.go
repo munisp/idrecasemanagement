@@ -147,10 +147,16 @@ func (s *server) letterRepeat(ctx context.Context, tenant, caseID, key string) s
 	if pending > 0 {
 		return "this letter is already waiting in the QA queue — open it there, or send it back to make a new one"
 	}
+	// Only a request that has not landed yet counts: once the letter it asked for is in the QA queue (even if QA
+	// has since sent it back), a new request is a real redraft, not a duplicate (2026-12-24, FL26-001300: a
+	// redraft asked for right after QA sent the letter back was refused for the rest of the 90 s).
 	var ago *float64
-	_ = s.db.QueryRow(ctx, fmt.Sprintf(`SELECT extract(epoch FROM now()-max(created_at))::float8 FROM tenant_%s.outbox
-		WHERE key=$1 AND payload->>'type'='letter.requested' AND payload->>'template'=$2`, sanitizeTenant(tenant)),
-		caseID, key).Scan(&ago)
+	_ = s.db.QueryRow(ctx, fmt.Sprintf(`SELECT extract(epoch FROM now()-o.at)::float8
+		FROM (SELECT max(created_at) AS at FROM tenant_%s.outbox
+		      WHERE key=$1 AND payload->>'type'='letter.requested' AND payload->>'template'=$2) o
+		WHERE o.at IS NOT NULL AND NOT EXISTS (
+		      SELECT 1 FROM public.qa_reviews q WHERE q.tenant=$3 AND q.case_id::text=$1 AND q.artifact=$2 AND q.created_at >= o.at)`,
+		sanitizeTenant(tenant)), caseID, key, tenant).Scan(&ago)
 	if ago != nil && *ago >= 0 && *ago < letterRequestWindow.Seconds() {
 		return fmt.Sprintf("this letter was asked for %d seconds ago and is still being made — it appears under Documents and in the QA queue shortly; if it does not, try again in a minute", int(*ago))
 	}
