@@ -129,7 +129,7 @@ type shareLinkInput struct {
 	Access      string     `json:"access"`
 	CanView     *bool      `json:"can_view"`
 	CanDownload *bool      `json:"can_download"`
-	Watermark   bool       `json:"watermark"`
+	Watermark   *bool      `json:"watermark"` // left out: on for a download (audit 2026-12-23: API links went out unstamped)
 	Label       string     `json:"label"`
 	Orgs        []shareOrg `json:"orgs"`
 	Password    string     `json:"password"`     // optional; told to the recipient separately from the link
@@ -162,6 +162,10 @@ func checkShareExpiry(t, now time.Time) (time.Time, error) {
 func normalizeShareInput(in *shareLinkInput, caseOrgs []shareOrg, now time.Time) (time.Time, error) {
 	if in.Kind != "upload" && in.Kind != "download" {
 		return time.Time{}, errors.New("kind must be upload or download")
+	}
+	if in.Watermark == nil {
+		wm := in.Kind == "download"
+		in.Watermark = &wm
 	}
 	if in.Access == "" {
 		in.Access = shareAccessPublic
@@ -298,7 +302,7 @@ func (s *server) createShareLink(w http.ResponseWriter, r *http.Request) {
 		VALUES ($1,$2,$3,$4, nullif($5,''), $6, $7, $7, $8, $9, $10, $11, $12, nullif($13,''), nullif($14,''), $15)
 		RETURNING id::text`,
 		token, tenant, caseID, in.Kind, in.ObjectKey, expires, in.MaxUses, p.Subject,
-		in.Access, *in.CanView, *in.CanDownload, in.Watermark, in.Label, pwHash, in.AskApproval).Scan(&id); err != nil {
+		in.Access, *in.CanView, *in.CanDownload, *in.Watermark, in.Label, pwHash, in.AskApproval).Scan(&id); err != nil {
 		http.Error(w, `{"error":"db"}`, http.StatusInternalServerError)
 		return
 	}
@@ -315,12 +319,12 @@ func (s *server) createShareLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logActivity(r.Context(), tenant, caseID, "SHARE_LINK",
-		fmt.Sprintf("Secure %s link created by %s: %s, expires %s", in.Kind, displayName(p), shareAccessWords(in.Access, in.Orgs, *in.CanView, *in.CanDownload, in.Watermark), expires.Format("Jan 2, 2006")))
+		fmt.Sprintf("Secure %s link created by %s: %s, expires %s", in.Kind, displayName(p), shareAccessWords(in.Access, in.Orgs, *in.CanView, *in.CanDownload, *in.Watermark), expires.Format("Jan 2, 2006")))
 	// The token is a bearer credential -- never written to the audit payload.
 	s.logAudit(r.Context(), tenant, caseID, "SHARE_LINK_CREATED", map[string]any{
 		"by": p.Subject, "link_id": id, "kind": in.Kind, "expires_at": expires.Format(time.RFC3339), "max_uses": in.MaxUses,
 		"object_key": in.ObjectKey, "access": in.Access, "can_view": *in.CanView, "can_download": *in.CanDownload,
-		"watermark": in.Watermark, "orgs": in.Orgs, "password": in.Password != "", "ask_approval": in.AskApproval,
+		"watermark": *in.Watermark, "orgs": in.Orgs, "password": in.Password != "", "ask_approval": in.AskApproval,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "token": token, "path": "/api/share/" + token, "kind": in.Kind,
 		"url": strings.TrimRight(s.cfg.PortalBaseURL, "/") + "/s/" + token, "access": in.Access, "expires_at": expires.Format(time.RFC3339)})

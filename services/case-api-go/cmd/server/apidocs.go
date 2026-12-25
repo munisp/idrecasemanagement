@@ -21,6 +21,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -193,6 +194,9 @@ func (s *server) apiOperation(rt apiRoute, path, rel string, inTenant bool, aud 
 	if summary == "" {
 		summary = sentenceCase(genRouteNotes[rt.Handler])
 	}
+	if aud.area != "" { // partners never see engineering notes: "(tpa_filing.go)", trailing "// ..." comments
+		summary = strings.TrimSpace(goFileRef.ReplaceAllString(strings.SplitN(summary, "//", 2)[0], ""))
+	}
 	if summary == "" || (aud.area == "" && len(summary) > 120) {
 		summary = titleFromPath(rt.Method, rel)
 	}
@@ -276,8 +280,12 @@ func pathParamDoc(name string) map[string]any {
 	return p
 }
 
+// goFileRef matches an engineering note's source-file reference, e.g. " (tpa_filing.go)".
+var goFileRef = regexp.MustCompile(`\s*\([^()]*\.go\)`)
+
 func operationID(rt apiRoute) string {
-	if rt.Handler != "" {
+	// A handler made by a function (s.orgPrefill("tpa")) is named "1", "2", …: use the route instead, so ids stay unique.
+	if rt.Handler != "" && !unicode.IsDigit(rune(rt.Handler[0])) {
 		return rt.Handler + "_" + strings.ToLower(rt.Method)
 	}
 	return strings.ToLower(rt.Method) + strings.NewReplacer("/", "_", "{", "", "}", "").Replace(rt.Pattern)
@@ -412,14 +420,14 @@ func apiIntro(aud apiAudience, base, tokenURL string) string {
 	who := "TPA"
 	first := "1. `GET " + base + "/v1/tenants/fl/tpa/me` — check the key works and see your organization.\n" +
 		"2. `GET …/tpa/clients` — the providers you file for, and which are ready to file.\n" +
-		"3. File a dispute: `POST …/tpa/intake`, or many at once with `POST …/tpa/disputes/bulk`.\n" +
+		"3. File a dispute: `POST …/tpa/intake`, or many at once with `POST …/tpa/disputes/bulk`. A single filing carries the filing packet: its required answers and the signed certification (see the endpoint).\n" +
 		"4. Pay its fee: `POST …/tpa/fees/checkout` returns a payment page.\n" +
 		"5. Follow it: `GET …/tpa/dashboard`, `GET …/tpa/disputes/{caseId}/summary`, and answer `GET …/tpa/document-requests`.\n"
 	if aud.area == "/hp/" {
 		area, who = "/hp", "health plan"
 		first = "1. `GET " + base + "/v1/tenants/fl/hp/me` — check the key works and see your plan.\n" +
 			"2. `GET …/hp/responding` — disputes filed against your plan; respond with `POST …/hp/responding/{caseId}/documents` then `…/submit`.\n" +
-			"3. File your own: `POST …/hp/intake`.\n" +
+			"3. File your own: `POST …/hp/intake`. It carries the filing packet: its required answers and the signed certification (see the endpoint).\n" +
 			"4. Answer the office: `GET …/hp/document-requests`.\n"
 	}
 	return "Connect your " + who + "'s own systems to the dispute resolution portal. Everything you can do in the portal's " + who + " area you can do here, " +

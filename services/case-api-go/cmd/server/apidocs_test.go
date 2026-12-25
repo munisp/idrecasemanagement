@@ -111,3 +111,14 @@ func TestHandlerNamesResolve(t *testing.T) {
 		t.Errorf("handler names: %v", got)
 	}
 }
+
+func TestOperationIDsForFunctionMadeHandlers(t *testing.T) {
+	a := operationID(apiRoute{Method: "GET", Pattern: "/v1/tenants/{tenant}/tpa/prefill", Handler: "1"})
+	b := operationID(apiRoute{Method: "GET", Pattern: "/v1/tenants/{tenant}/tpa/audit", Handler: "1"})
+	if a == b || strings.HasPrefix(a, "1_") {
+		t.Errorf("function-made handlers need route-based ids: %q %q", a, b)
+	}
+	if got := strings.TrimSpace(goFileRef.ReplaceAllString("Invoices and payments (tpa_client_scope.go)", "")); got != "Invoices and payments" {
+		t.Errorf("file reference left in summary: %q", got)
+	}
+}

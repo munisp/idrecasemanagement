@@ -2,7 +2,7 @@ docling>=2.20          # IBM Docling: PDF/DOCX/HTML parsing, layout, tables, fig
 paddlepaddle>=3.0
 paddleocr>=3.0         # fallback OCR for low-text-coverage (scanned) pages + check intake printed zones
 paddlex[ocr]==3.7.2    # PP-StructureV3 (layout/seal stage) needs this extra; paddleocr alone pulls paddlex transitively but without it
-transformers>=4.45     # TrOCR handwriting ICR (legal amount line); CPU torch already in the image
+transformers>=5.25.0     # TrOCR handwriting ICR (legal amount line); 5.25.0+: audit 2026-12-23 (needs docling-ibm-models>=4.0.6)
 pytesseract            # MICR band (E-13B charset) + last-resort OCR fallback; needs apt tesseract-ocr
 openai>=1.40           # OpenAI-compatible client for VLM endpoints (PaddleOCR-VL / Qwen2.5-VL via vLLM)
 confluent-kafka>=2.5
@@ -13,7 +13,8 @@ opensearch-py>=2.6
 pyyaml>=6.0
 pillow>=13.0.0         # 13.0.0+: the 42 known issues of 12.x (audit F-11); decodes uploaded images
 opencv-python-headless
-pypdf>=6.21.4          # the filing packet's fillable form fields (packet_docs.py); 6.21.4+: audit F-11
-filelock>=4.2.1        # audit F-11 (transitive)
+pypdf>=7.2.0           # the filing packet's fillable form fields (packet_docs.py); 7.2.0+: audit 2026-12-23
+filelock>=4.3.0        # audit 2026-12-23 (transitive)
+docling-ibm-models>=4.0.6  # first that accepts huggingface_hub 2 (transformers 5.25+)
 setuptools>=84.1.0     # audit F-11 (transitive)
 soupsieve>=4.0.0       # audit F-11 (transitive)
