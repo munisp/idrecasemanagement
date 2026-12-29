@@ -156,5 +156,20 @@ func (s *server) withLetterText(ctx context.Context, tenant, caseID, mailKey, bo
 	if t == "" {
 		return body, false
 	}
-	return strings.ReplaceAll(body, letterTextToken, t), true
+	// What the template adds after the letter (its links) goes above the letter's sign-off, as a letter would say it.
+	before, after, _ := strings.Cut(body, letterTextToken)
+	if i := signOffAt(t); i > 0 && strings.TrimSpace(after) != "" {
+		return before + strings.TrimSpace(t[:i]) + "\n\n" + strings.TrimSpace(after) + "\n\n" + t[i:], true
+	}
+	return before + t + after, true
+}
+
+// signOffAt: where the letter's closing ("Sincerely,") starts, or -1.
+func signOffAt(t string) int {
+	for _, w := range []string{"\nSincerely", "\nRespectfully", "\nRegards"} {
+		if i := strings.LastIndex(t, w); i >= 0 {
+			return i + 1
+		}
+	}
+	return -1
 }
