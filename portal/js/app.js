@@ -276,7 +276,7 @@
   else links.push(["#/my-activity", "⌘", "Audit log"]);
   if (outside) links.push(["#/document-requests", "⇪", "Document requests"]);
   // Partner API keys: an organization's own (TPA admins / plan logins; the page explains who), every key for tenant admins.
-  if ((outside && has("TPA", "HEALTH_PLAN")) || has("FEDERAL_ADMIN", "PLATFORM_ADMIN", "TENANT_ADMIN")) links.push(["#/api-keys", "⌗", outside ? "API keys" : "Partner API keys"]);
+  if ((outside && has("TPA", "HEALTH_PLAN")) || has("FEDERAL_ADMIN", "PLATFORM_ADMIN", "TENANT_ADMIN")) links.push(["#/api-keys", "⌗", outside ? "API keys and webhooks" : "Partner API keys"]);
   if (!outside) links.push(["#/api-reference", "⌗", "API reference"]);
   menu = new Set(links.map(([h]) => h.slice(2)));
   }

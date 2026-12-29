@@ -875,6 +875,23 @@ func main() {
 		r.Get("/hp/api-keys", s.orgAPIKeysList("plan"))             // the health plan's API keys
 		r.Post("/hp/api-keys", s.orgAPIKeyCreate("plan"))
 		r.Delete("/hp/api-keys/{keyId}", s.orgAPIKeyRevoke("plan"))
+		// Webhooks (webhooks.go): events about the organization's disputes POSTed to its own address.
+		r.Get("/tpa/webhooks", s.webhooksList("tpa"))
+		r.Post("/tpa/webhooks", s.webhookCreate("tpa"))
+		r.Patch("/tpa/webhooks/{webhookId}", s.webhookUpdate("tpa"))
+		r.Delete("/tpa/webhooks/{webhookId}", s.webhookDelete("tpa"))
+		r.Post("/tpa/webhooks/{webhookId}/rotate-secret", s.webhookRotate("tpa"))
+		r.Post("/tpa/webhooks/{webhookId}/test", s.webhookTest("tpa"))
+		r.Get("/tpa/webhooks/{webhookId}/deliveries", s.webhookDeliveries("tpa"))
+		r.Post("/tpa/webhooks/{webhookId}/deliveries/{deliveryId}/retry", s.webhookRetry("tpa"))
+		r.Get("/hp/webhooks", s.webhooksList("hp"))
+		r.Post("/hp/webhooks", s.webhookCreate("hp"))
+		r.Patch("/hp/webhooks/{webhookId}", s.webhookUpdate("hp"))
+		r.Delete("/hp/webhooks/{webhookId}", s.webhookDelete("hp"))
+		r.Post("/hp/webhooks/{webhookId}/rotate-secret", s.webhookRotate("hp"))
+		r.Post("/hp/webhooks/{webhookId}/test", s.webhookTest("hp"))
+		r.Get("/hp/webhooks/{webhookId}/deliveries", s.webhookDeliveries("hp"))
+		r.Post("/hp/webhooks/{webhookId}/deliveries/{deliveryId}/retry", s.webhookRetry("hp"))
 		r.Get("/api-keys", s.staffAPIKeysList)             // every partner key in the tenant (tenant admins)
 		r.Get("/api-docs/internal.json", s.internalAPIDoc) // the full API reference, office staff only
 		r.Delete("/api-keys/{keyId}", s.staffAPIKeyRevoke)
@@ -1020,8 +1037,8 @@ func main() {
 		r.Get("/tpa/onboarding", s.tpaOnboardingBoard) // roster readiness
 		// Health plan onboarding (healthplan_onboarding.go): payer-side mirror.
 		r.Post("/hp/claim", s.claimHealthPlan)
-		r.Get("/hp/calendar", s.hpCalendar)                    // the plan's deadlines and tasks (hp_calendar.go)
-		r.Post("/hp/tasks", s.hpTaskCreate)                    // a task for the whole plan
+		r.Get("/hp/calendar", s.hpCalendar) // the plan's deadlines and tasks (hp_calendar.go)
+		r.Post("/hp/tasks", s.hpTaskCreate) // a task for the whole plan
 		r.Post("/hp/tasks/{taskId}/done", s.hpTaskDone)
 		r.Post("/hp/unlink", s.hpUnlink) // staff: stop acting for a plan
 		// The other side of disputes (respondents.go): a plan answers the
@@ -1345,6 +1362,8 @@ func main() {
 	// Bulk TPA disputes (tpa_bulk_disputes.go): a row is filed once its own
 	// six documents are accepted.
 	go s.runBulkDisputeFiler(sweepStop)
+	go s.runWebhookSender(sweepStop)  // partner webhooks: send due deliveries (webhooks.go)
+	go s.runWebhookWatcher(sweepStop) // and turn status changes, invoices and letters into events
 	go s.catchUpStepQueues(sweepStop) // cases already at a specialist's step get their queue item (helpers.go)
 	go s.backfillPackageAnalyses()
 	go s.backfillPartyDocsAll() // letters sent before the parties' record existed (party_documents.go)

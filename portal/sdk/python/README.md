@@ -126,6 +126,38 @@ for request in idre.document_requests()["requests"]:
         idre.submit_request(request["id"], note="Itemized bill attached.")
 ```
 
+## 7. Hear about changes as they happen (webhooks)
+
+Give us an https address and we POST each event about your disputes there: a status change, a document request,
+an invoice, a letter. Events carry ids only; read the rest with the calls above.
+
+```python
+hook = idre.add_webhook("https://example.com/idre/events", events=["dispute.*", "documents.requested", "invoice.issued"])
+WEBHOOK_SECRET = hook["secret"]          # shown once: keep it with your other secrets
+print(idre.test_webhook(hook["webhook"]["id"]))   # {"delivered": True, "status": 200, ...}
+```
+
+In your receiver, check the signature on the raw body before trusting it, answer 2xx quickly, and use the event's
+`id` to ignore a repeat (an event can arrive twice):
+
+```python
+from flask import Flask, abort, request
+from idre_tpa import verify_webhook
+
+app = Flask(__name__)
+
+@app.post("/idre/events")
+def idre_events():
+    if not verify_webhook(WEBHOOK_SECRET, request.headers.get("X-Idre-Signature", ""), request.get_data()):
+        abort(400)
+    event = request.get_json()           # {"id", "type", "created_at", "tenant", "data": {"case_id", "case_number", ...}}
+    queue_for_later(event)               # your own code; do slow work after answering
+    return "", 204
+```
+
+A failed delivery is tried again after 1 min, 5 min, 30 min, 2 h, 12 h and 24 h; `idre.webhook_deliveries(id)` shows
+what was sent and what your address answered. The event types are in `idre.webhooks()["events"]`.
+
 ## Errors
 
 ```python

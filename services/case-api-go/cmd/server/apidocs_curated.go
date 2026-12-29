@@ -274,7 +274,7 @@ var apiCurated = func() map[string]apiDoc {
 			Response: []map[string]any{{"ref": "resp:e57f…", "kind": "RESPONSE_DUE", "label": "Your response is due — FL26-001304", "due": "2027-01-12",
 				"case_id": "e57f…", "case_number": "FL26-001304", "detail": "Add your documents and submit your response in Disputes against us; with no response by this date, a default determination follows", "tab": "against"}}},
 		"POST /hp/tasks": {Summary: "Add a task for your plan", Description: "Shared by everyone at your plan; it shows on GET /hp/calendar.",
-			Body: &apiBody{Properties: map[string]any{"subject": docStr("Up to 300 characters."), "due_date": docStr("YYYY-MM-DD."), "case_id": docStr("A dispute your plan answers or filed (optional).")}, Required: []string{"subject", "due_date"}},
+			Body:   &apiBody{Properties: map[string]any{"subject": docStr("Up to 300 characters."), "due_date": docStr("YYYY-MM-DD."), "case_id": docStr("A dispute your plan answers or filed (optional).")}, Required: []string{"subject", "due_date"}},
 			Status: "201", Response: map[string]any{"id": "3c9e…"}},
 		"POST /hp/tasks/{taskId}/done": {Summary: "Mark a task done", Response: map[string]any{"status": "DONE"}},
 		"GET /hp/invoices": {Summary: "Your plan's invoices",
@@ -309,6 +309,12 @@ var apiCurated = func() map[string]apiDoc {
 		m[k] = v
 	}
 	for k, v := range apiKeyDocs("/hp", "plan") {
+		m[k] = v
+	}
+	for k, v := range webhookDocs("/tpa", "TPA") {
+		m[k] = v
+	}
+	for k, v := range webhookDocs("/hp", "plan") {
 		m[k] = v
 	}
 	return m

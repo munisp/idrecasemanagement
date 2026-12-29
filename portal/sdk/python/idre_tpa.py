@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import base64
 import datetime
+import hashlib
+import hmac
 import mimetypes
 import os
 import time
@@ -24,7 +26,7 @@ from typing import IO, Any, Iterable, Optional, Union
 
 import requests
 
-__version__ = "1.0.0"
+__version__ = "1.2.0"
 __all__ = ["IdreClient", "IdreError", "Claim", "ENVIRONMENTS", "DOCUMENT_SLOTS", "REQUIRED_PACKET_DOCUMENTS", "PACKET_PROVIDER_TYPES", "PACKET_PLAN_TYPES", "PACKET_SERVICE_TYPES", "filing_details", "signature_data_url"]
 
 #: Where each environment lives. Keys belong to one environment: make test keys on the test site.
@@ -409,6 +411,36 @@ class IdreClient:
             body["decision"] = decision
         return self.post(f"/tpa/document-requests/{request_id}/submit", json=body)
 
+    # ── Webhooks ─────────────────────────────────────────────────────────────────────────────────────────
+    # Events about your disputes POSTed to your own https address (see Webhooks on the developer page).
+    # Check each one with verify_webhook() before trusting it.
+
+    def webhooks(self) -> dict:
+        """Your webhooks, and every event type you can subscribe to (`events`)."""
+        return self.get("/tpa/webhooks")
+
+    def add_webhook(self, url: str, events: Optional[Iterable[str]] = None, description: str = "") -> dict:
+        """Adds a webhook. The answer's `secret` is shown once: keep it for verify_webhook()."""
+        body: dict[str, Any] = {"url": url, "description": description}
+        if events is not None:
+            body["events"] = list(events)
+        return self.post("/tpa/webhooks", json=body)
+
+    def update_webhook(self, webhook_id: str, **changes: Any) -> dict:
+        """Any of url=, events=, description=, active= (False pauses it; True turns it back on)."""
+        return self.patch(f"/tpa/webhooks/{webhook_id}", json=changes)
+
+    def delete_webhook(self, webhook_id: str) -> dict:
+        return self.delete(f"/tpa/webhooks/{webhook_id}")
+
+    def test_webhook(self, webhook_id: str) -> dict:
+        """Sends a webhook.test event now; the answer says whether your address took it (`delivered`) and why not."""
+        return self.post(f"/tpa/webhooks/{webhook_id}/test")
+
+    def webhook_deliveries(self, webhook_id: str) -> dict:
+        """The last 100 deliveries with what your address answered."""
+        return self.get(f"/tpa/webhooks/{webhook_id}/deliveries")
+
     # ── Any endpoint ─────────────────────────────────────────────────────────────────────────────────────
     # Paths are relative to /v1/tenants/{tenant}, e.g. client.get("/tpa/onboarding").
 
@@ -477,6 +509,30 @@ class IdreClient:
         if raw:
             return response.content
         return response.json() if response.content else None
+
+
+def verify_webhook(secret: str, signature_header: str, body: bytes, tolerance_seconds: int = 300) -> bool:
+    """True when a webhook request came from the portal: its X-Idre-Signature header matches the raw body.
+
+        @app.post("/idre/events")
+        def events():
+            if not verify_webhook(SECRET, request.headers.get("X-Idre-Signature", ""), request.get_data()):
+                abort(400)
+            event = request.get_json()   # {"id", "type", "created_at", "tenant", "data"}
+            ...                          # answer 2xx quickly; do slow work afterwards
+
+    Pass the body exactly as received (bytes, before parsing). Signatures older than tolerance_seconds are refused.
+    """
+    try:
+        parts = dict(p.split("=", 1) for p in signature_header.split(","))
+        ts = int(parts["t"])
+        given = parts["v1"]
+    except (KeyError, ValueError):
+        return False
+    if abs(time.time() - ts) > tolerance_seconds:
+        return False
+    want = hmac.new(secret.encode(), f"{ts}.".encode() + body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(want, given)
 
 
 def _body(response: requests.Response) -> Any:

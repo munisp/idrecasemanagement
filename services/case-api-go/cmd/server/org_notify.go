@@ -34,6 +34,8 @@ func (s *server) notifyOrg(ctx context.Context, tenant, kind, orgID, caseID, typ
 	}
 	// What the organization was told is part of its trail.
 	s.logAudit(ctx, tenant, caseID, typ, map[string]any{"org": kind + ":" + orgID, "notice": body, "by": "system"})
+	// And an event for its webhooks (webhooks.go).
+	s.webhookNotice(ctx, tenant, kind, orgID, caseID, typ)
 }
 
 // notifTargetsFor is notifTargets plus the organizations the caller belongs to.

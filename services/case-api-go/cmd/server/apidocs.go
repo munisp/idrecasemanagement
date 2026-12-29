@@ -326,7 +326,7 @@ func apiTag(rel string, inTenant bool, path string) string {
 
 var partnerTags = map[string]string{
 	"me": "Your organization", "team": "Your organization", "audit": "Your organization", "authorized-senders": "Your organization",
-	"invite-code": "Your organization", "api-keys": "API keys", "dashboard": "Disputes", "disputes": "Disputes", "intake": "Disputes",
+	"invite-code": "Your organization", "api-keys": "API keys", "webhooks": "Webhooks", "dashboard": "Disputes", "disputes": "Disputes", "intake": "Disputes",
 	"prefill": "Disputes", "responding": "Disputes against you", "clients": "Clients", "groups": "Clients", "parties": "Parties",
 	"onboarding": "Onboarding packages", "packages": "Onboarding packages", "fees": "Fees and payments", "finance": "Fees and payments",
 	"payment-methods": "Fees and payments", "document-requests": "Document requests", "sent-documents": "Letters and documents",
@@ -343,6 +343,7 @@ var staffTags = map[string]string{
 
 var apiTagDescriptions = map[string]string{
 	"API keys":              "Keys your software uses to call this API. Made and revoked by your organization's admins in the portal or here.",
+	"Webhooks":              "Events about your disputes sent to your own address as they happen, instead of asking for changes. See Webhooks in the introduction.",
 	"Your organization":     "Who you are on idre, your team, and your organization's activity log.",
 	"Clients":               "The providers you file for. A client must have a profile and a payment method before you can file for it.",
 	"Parties":               "The parties your plan files for.",
@@ -358,7 +359,7 @@ var apiTagDescriptions = map[string]string{
 }
 
 func apiTagOrder(set map[string]bool) []string {
-	order := []string{"API keys", "Your organization", "Clients", "Parties", "Onboarding packages", "Disputes", "Disputes against you",
+	order := []string{"API keys", "Webhooks", "Your organization", "Clients", "Parties", "Onboarding packages", "Disputes", "Disputes against you",
 		"Your disputes (read)", "Fees and payments", "Document requests", "Letters and documents", "Tasks", "Notifications", "Large uploads"}
 	var out []string
 	for _, t := range order {
@@ -459,5 +460,24 @@ func apiIntro(aud apiAudience, base, tokenURL string) string {
 		"- Each API key may make 120 requests a minute. Every answer says where you stand in `X-RateLimit-Limit`, `X-RateLimit-Remaining` " +
 		"and `X-RateLimit-Reset` (when the minute ends, Unix seconds). Past the limit the answer is `429` with `Retry-After` (seconds): " +
 		"wait that long and send it again. Need more for a bulk job? Ask us to raise it for your key.\n" +
-		"- Endpoints marked `x-documented: false` are listed from the live service and work today, but have no worked example yet.\n"
+		"- Endpoints marked `x-documented: false` are listed from the live service and work today, but have no worked example yet.\n\n" +
+		"## Webhooks\n\n" +
+		"Instead of asking for changes, give us an address and we send each event about your disputes there as it happens. " +
+		"Add one with `POST …" + area + "/webhooks` (or in the portal: **API keys and webhooks**). Each event is a `POST` of JSON:\n\n" +
+		"```\n{\"id\": \"evt_9c2e…\", \"type\": \"documents.requested\", \"created_at\": \"2026-12-29T15:02:10Z\", \"tenant\": \"fl\",\n" +
+		" \"data\": {\"case_id\": \"e57f…\", \"case_number\": \"FL26-001304\"" + map[string]string{"/tpa": ", \"client_id\": \"5e2…\"", "/hp": ""}[area] + "}}\n```\n\n" +
+		"Events carry ids only, never patient details: read the rest with the API (`GET …/cases/{caseId}`, `GET …" + area + "/document-requests`…). " +
+		"`GET …" + area + "/webhooks` lists every event type; subscribe to some, to families like `dispute.*`, or to all.\n\n" +
+		"**Answer `2xx` within 15 seconds** (do the work afterwards). Anything else is tried again after 1 min, 5 min, 30 min, 2 h, 12 h and 24 h. " +
+		"A webhook failing for 3 days with nothing delivered is turned off and you're told in the portal; turn it back on with `PATCH` once fixed. " +
+		"An event can arrive twice or out of order: use `id` to ignore repeats and `created_at` to order them.\n\n" +
+		"**Check each event came from us.** Every request has `X-Idre-Event` (the type), `X-Idre-Delivery` (this delivery's id) and " +
+		"`X-Idre-Signature: t=<unix seconds>,v1=<hex>`, where `v1` is the HMAC-SHA256 of `<t>.<raw body>` with your webhook's secret. " +
+		"Compare in constant time and refuse a `t` more than 5 minutes old:\n\n" +
+		"```\nimport hashlib, hmac, time\n\ndef from_idre(secret: str, header: str, body: bytes) -> bool:\n" +
+		"    parts = dict(p.split(\"=\", 1) for p in header.split(\",\"))\n" +
+		"    if abs(time.time() - int(parts[\"t\"])) > 300:\n        return False\n" +
+		"    want = hmac.new(secret.encode(), f\"{parts['t']}.\".encode() + body, hashlib.sha256).hexdigest()\n" +
+		"    return hmac.compare_digest(want, parts[\"v1\"])\n```\n\n" +
+		"Use the raw body as received, before any JSON parsing. `POST …" + area + "/webhooks/{webhookId}/test` sends `webhook.test` so you can check your receiver.\n"
 }
