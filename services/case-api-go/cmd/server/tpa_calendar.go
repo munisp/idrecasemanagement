@@ -56,7 +56,7 @@ func (s *server) tpaCalendarItems(r *http.Request, tenant, tpaID, clientID strin
 		FROM public.invoices f
 		JOIN public.case_origin o ON o.tenant=f.tenant AND o.case_id=f.case_id
 		JOIN tenant_%s.cases c ON c.id::text=f.case_id
-		WHERE f.tenant=$1 AND o.tpa_id::text=$2 AND ($3::text='' OR o.client_id::text=$3) AND f.status='OPEN' AND f.due_date IS NOT NULL
+		WHERE f.tenant=$1 AND o.tpa_id::text=$2 AND `+tpaScopeSQL("o.client_id", "$3")+` AND f.status='OPEN' AND f.due_date IS NOT NULL
 		  AND (f.kind='INITIAL_FEE' OR f.party='PROVIDER')
 		  AND c.status NOT IN ('WITHDRAWN','CLOSED','INELIGIBLE')`, t), tenant, tpaID, clientID); err == nil {
 		for rows.Next() {
@@ -105,7 +105,7 @@ func (s *server) tpaCalendarItems(r *http.Request, tenant, tpaID, clientID strin
 		SELECT c.id::text, c.case_number, coalesce(c.program_dates,'{}'::jsonb),
 		       EXISTS (SELECT 1 FROM public.case_activities a WHERE a.tenant=$1 AND a.case_id=c.id::text AND a.type='ESTIMATE_PERMISSION')
 		FROM public.case_origin o JOIN tenant_%s.cases c ON c.id::text=o.case_id
-		WHERE o.tenant=$1 AND o.tpa_id::text=$2 AND ($3::text='' OR o.client_id::text=$3)
+		WHERE o.tenant=$1 AND o.tpa_id::text=$2 AND `+tpaScopeSQL("o.client_id", "$3")+`
 		  AND c.status NOT IN ('WITHDRAWN','CLOSED','INELIGIBLE','AWAITING_PAYMENT')
 		  AND coalesce(c.internal_status,'') NOT IN ('Provider Closure Letter Issued','Ineligible','Dismissed','Withdrawn',
 		      'Provider - Withdrawal','Plan Opt-Out','Invoice Paid','Decided - Invoice Paid','Closed-Refunded')`, t), tenant, tpaID, clientID); err == nil {
@@ -147,7 +147,7 @@ func (s *server) tpaCalendarItems(r *http.Request, tenant, tpaID, clientID strin
 		FROM public.case_respondents rs
 		JOIN public.case_origin o ON o.tenant=rs.tenant AND o.case_id=rs.case_id
 		JOIN tenant_%s.cases c ON c.id::text=rs.case_id
-		WHERE rs.tenant=$1 AND o.tpa_id::text=$2 AND ($3::text='' OR o.client_id::text=$3) AND rs.response_status='AWAITING'
+		WHERE rs.tenant=$1 AND o.tpa_id::text=$2 AND `+tpaScopeSQL("o.client_id", "$3")+` AND rs.response_status='AWAITING'
 		  AND (rs.notified_at IS NOT NULL OR rs.emailed_at IS NOT NULL)`, t), tenant, tpaID, clientID); err == nil {
 		s.fillResponseDue(r, tenant, rows)
 		for _, x := range rows {

@@ -1623,7 +1623,7 @@ const Views = (() => {
          ...soon.slice(0, 3).map((i) => `${fmtDate(i.due)} · ${esc(i.label)}`), !soon.length ? "Nothing due this week" : ""],
         "location.hash='#/calendar'", "", overdue ? "tone-bad" : ""));
       const bs = batches.batches || [];
-      if (!org.client_scope && org.team_role !== "FINANCE") cards.push(homeCard("Bulk filings", String(bs.length), [bs[0] ? `latest: ${esc(bs[0].batch_ref || "")} · ${fmtDate(bs[0].created_at)}` : "File many disputes from one ZIP"], g("bulk")));
+      if (!org.client_scope && !org.group_scope && org.team_role !== "FINANCE") cards.push(homeCard("Bulk filings", String(bs.length), [bs[0] ? `latest: ${esc(bs[0].batch_ref || "")} · ${fmtDate(bs[0].created_at)}` : "File many disputes from one ZIP"], g("bulk")));
       const paid = cs.reduce((n, c) => n + Number(c.paid_cents || 0), 0);
       cards.push(homeCard("Paid to date", usdC(paid), [`across ${plural(cs.filter((c) => Number(c.paid_cents) > 0).length, "dispute")}`], g("disputes")));
     } else {
@@ -10235,28 +10235,30 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
       if (!can("TPA", "CASE_MANAGER", "PM", "FEDERAL_ADMIN", "PLATFORM_ADMIN", "TENANT_ADMIN")) { orgBox.innerHTML = ""; tpaAdminBox(); return; }
       const r = await Api.program.tpaMe();
       const code = r.tpa.invite_code;
-      const login = window._tpaLogin = { team_role: r.tpa.team_role || "", client_scope: r.tpa.client_scope || "", client_name: r.tpa.client_scope_name || "" };
-      const limited = !!login.client_scope, fin = login.team_role === "FINANCE";
+      const login = window._tpaLogin = { team_role: r.tpa.team_role || "", client_scope: r.tpa.client_scope || "", client_name: r.tpa.client_scope_name || "",
+        group_scope: r.tpa.group_scope || "", group_name: r.tpa.group_scope_name || "" };
+      // grp: limited to a provider group -- its clients (the server narrows every list), with a picker among them.
+      const oneClient = !!login.client_scope, grp = !!login.group_scope, limited = oneClient || grp, fin = login.team_role === "FINANCE";
       let picker = "";
-      if (limited) Api.program.tpaSelect("");
+      if (oneClient) Api.program.tpaSelect("");
       else {
         const all = ((await Api.program.tpaClientsAll()).clients || []);
         const sel = Api.program.tpaSelected();
         if (sel.id && !all.some((c) => c.id === sel.id)) Api.program.tpaSelect("");
         const cur = Api.program.tpaSelected().id;
         picker = `<label class="tpa-client-pick"><span class="muted">Client</span>
-          <select aria-label="Show one client" onchange="Views.tpaClientSelect(this)"><option value="">All clients</option>
+          <select aria-label="Show one client" onchange="Views.tpaClientSelect(this)"><option value="">${grp ? `All of ${esc(login.group_name)}` : "All clients"}</option>
             ${all.map((c) => `<option value="${esc(c.id)}"${c.id === cur ? " selected" : ""}>${esc(c.party_name)}</option>`).join("")}</select></label>`;
       }
       const isStaff = can("CASE_MANAGER", "PM", "FINANCE", "FEDERAL_ADMIN", "PLATFORM_ADMIN");
       orgBox.innerHTML = `<div class="tpa-org-line"><span class="tpa-org-name">${esc(r.tpa.name)}</span>
         <span class="muted">${esc(r.tpa.contact_email)}</span> ${badge(r.tpa.status)}
-        ${limited ? `<span class="badge s-ck-clear">Client: ${esc(login.client_name)}</span>` : ""}${fin ? '<span class="badge">Finance</span>' : ""}${picker}
+        ${oneClient ? `<span class="badge s-ck-clear">Client: ${esc(login.client_name)}</span>` : ""}${grp ? `<span class="badge s-ck-clear">Provider group: ${esc(login.group_name)}</span>` : ""}${fin ? '<span class="badge">Finance</span>' : ""}${picker}
         ${App.feature("entity360") && isStaff ? `<button class="mini" onclick="CrmViews.openEntity360('tpas','${r.tpa.id}')">Entity 360</button>` : ""}
         ${isStaff ? `<button class="mini" onclick="Views.tpaUnlinkFn()">Stop acting as this TPA</button>` : ""}</div>`;
       document.getElementById("tpa-team").innerHTML = `
         <div class="card"><h2>Employees</h2>
-          <p class="muted">Everyone at ${esc(r.tpa.name)} who signs in to this portal. <b>Admins</b> add and remove employees; <b>Staff</b> file, pay and track disputes; <b>Finance</b> handles payments only. An employee limited to one client sees and acts on that client alone. Each employee gets their own login, emailed to them.</p>
+          <p class="muted">Everyone at ${esc(r.tpa.name)} who signs in to this portal. <b>Admins</b> add and remove employees; <b>Staff</b> file, pay and track disputes; <b>Finance</b> handles payments only. <b>Access</b> sets what each employee covers: all clients, one provider group (every client in it, including ones added later), or one client. Each employee gets their own login, emailed to them.</p>
           <div id="tpa-team-list"><p class="muted">Loading…</p></div>
           <div id="tpa-team-add"></div></div>
         ${limited ? "" : `<div class="card" id="tpa-staff-letter"><p class="muted">Loading…</p></div>${(setTimeout(tpaStaffLetterBox, 0), "")}`}
@@ -10275,7 +10277,8 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
       const hide = [...(limited || fin ? ["groups", "bulk"] : []), ...(limited ? ["paymethods"] : []), ...(fin ? ["file", "drafts", "team", "docreq"] : []),
         ...(limited && login.team_role === "STAFF" ? ["team"] : []), ...(["ADMIN", "FINANCE"].includes(login.team_role) || can("FEDERAL_ADMIN", "PLATFORM_ADMIN") ? [] : ["finance"])];
       hide.forEach((k) => { const b = document.querySelector(`#tpa-tabs [data-tab="${k}"]`); if (b) b.style.display = "none"; });
-      if (limited || fin) document.querySelectorAll('[data-tpa-panel="clients"] .cl-head-act, [data-tpa-panel="clients"] details.tpa-more').forEach((el) => { el.style.display = "none"; });
+      if (oneClient || fin) document.querySelectorAll('[data-tpa-panel="clients"] .cl-head-act, [data-tpa-panel="clients"] details.tpa-more').forEach((el) => { el.style.display = "none"; });
+      else if (grp) document.querySelectorAll('[data-tpa-panel="clients"] details.tpa-more').forEach((el) => { el.style.display = "none"; }); // a group adds clients one by one, into its group
       let saved = ""; try { saved = localStorage.getItem("idre.tpaTab") || ""; } catch { /* private window */ }
       const savedBtn = saved && document.querySelector(`#tpa-tabs [data-tab="${saved}"]`);
       tpaTab(savedBtn && savedBtn.style.display !== "none" ? saved : "disputes", true);
@@ -11084,7 +11087,7 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
       <button class="mini" onclick="Views.payClientFn('${c.id}', this)">Pay ${usdC(c.owed.cents)}</button></div>` : ""}`;
     const groupSel = (c) => groups.length ? `<select class="mini" aria-label="Provider group for ${esc(c.party_name)}" onchange="Views.tpaClientGroupFn('${c.id}', this.value)">
         <option value="">No group</option>${groups.map((g) => `<option value="${g.id}"${g.id === c.group_id ? " selected" : ""}>${esc(g.name)}</option>`).join("")}</select>` : "";
-    const lg = window._tpaLogin || {}, fin = lg.team_role === "FINANCE", restricted = fin || !!lg.client_scope;
+    const lg = window._tpaLogin || {}, fin = lg.team_role === "FINANCE", restricted = fin || !!lg.client_scope || !!lg.group_scope;
     const actions = (c) => `<div class="cl-act">${tpaClReady(c) && !fin ? `<button class="mini" onclick="Views.tpaFileFor('${c.id}')">File a dispute</button>` : ""}
       ${onb ? `${fin ? "" : `<button class="mini ghost" onclick="Views.tpaProfileForm('${c.id}')">Profile</button>`}<button class="mini ghost" onclick="Views.tpaPaymentForm('${c.id}')">Payment</button>` : ""}
       ${restricted ? "" : `${groupSel(c)}
@@ -11230,16 +11233,28 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
       const roleCell = (m) => admin && !m.is_me
         ? `<select class="mini" aria-label="Role for ${esc(m.full_name || m.email)}" onchange="Views.tpaTeamRoleFn('${m.user_sub}', this.value)">${roleOpts(m.team_role)}</select>`
         : badge(roleWords[m.team_role] || m.team_role);
-      // A client's admin works inside its client; the organization's own admins place each login.
-      const limited = !!(window._tpaLogin || {}).client_scope;
-      const clients = admin && !limited ? ((await Api.program.tpaClientsAll()).clients || []) : [];
-      const clientOpts = (cur) => `<option value="">All clients</option>${clients.map((c) => `<option value="${esc(c.id)}"${c.id === cur ? " selected" : ""}>${esc(c.party_name)}</option>`).join("")}`;
-      const clientCell = (m) => admin && !limited && !m.is_me
-        ? `<select class="mini" aria-label="Client for ${esc(m.full_name || m.email)}" onchange="Views.tpaTeamClientFn('${m.user_sub}', '${m.team_role}', this.value)">${clientOpts(m.client_id)}</select>`
-        : esc(m.client_name || "All clients");
-      list.innerHTML = team.length ? `<table class="tbl"><thead><tr><th>Name</th><th>Email</th><th>Username</th><th>Role</th><th>Client</th><th>Since</th><th></th></tr></thead><tbody>
+      // Access: what a login covers -- all clients, one provider group (every client in it), or one client. A client's
+      // admin works inside its client; a group's admin inside its group (the group itself, or one of its clients); the
+      // organization's own admins place each login anywhere. The server holds each admin to this (tpa_team.go).
+      const lg = window._tpaLogin || {}, oneClient = !!lg.client_scope, grp = !!lg.group_scope;
+      const [clients, groups] = admin && !oneClient ? await Promise.all([
+        Api.program.tpaClientsAll().then((x) => x.clients || []),
+        grp ? Promise.resolve([]) : Api.program.tpaGroups().then((x) => (x.groups || []).filter((g) => g.status === "ACTIVE")).catch(() => []),
+      ]) : [[], []];
+      const accessOf = (m) => m.group_id ? `g:${m.group_id}` : m.client_id ? `c:${m.client_id}` : "";
+      const opt = (v, label, cur) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(label)}</option>`;
+      const accessOpts = (cur) => (grp ? opt(`g:${lg.group_scope}`, `All of ${lg.group_name}`, cur) : opt("", "All clients", cur))
+        + (groups.length ? `<optgroup label="Provider groups">${groups.map((g) => opt(`g:${g.id}`, g.name, cur)).join("")}</optgroup>` : "")
+        + (clients.length ? `<optgroup label="${grp ? `Clients in ${esc(lg.group_name)}` : "Clients"}">${clients.map((c) => opt(`c:${c.id}`, c.party_name, cur)).join("")}</optgroup>` : "");
+      const accessWords = (m) => m.group_id ? `Group: ${m.group_name}` : m.client_id ? m.client_name : "All clients";
+      const accessCell = (m) => admin && !oneClient && !m.is_me
+        ? `<select class="mini" aria-label="Access for ${esc(m.full_name || m.email)}" onchange="Views.tpaTeamClientFn('${m.user_sub}', '${m.team_role}', this.value)">${accessOpts(accessOf(m))}</select>`
+        : esc(accessWords(m));
+      const sel = Api.program.tpaSelected().id;
+      const addDefault = sel ? `c:${sel}` : grp ? `g:${lg.group_scope}` : "";
+      list.innerHTML = team.length ? `<table class="tbl"><thead><tr><th>Name</th><th>Email</th><th>Username</th><th>Role</th><th>Access</th><th>Since</th><th></th></tr></thead><tbody>
         ${team.map((m) => `<tr><td>${esc(m.full_name || "—")}${m.is_me ? ' <span class="muted">(you)</span>' : ""}</td><td>${esc(m.email || "—")}</td>
-          <td class="mono">${esc(m.username || "—")}</td><td>${roleCell(m)}</td><td>${clientCell(m)}</td><td>${fmtDate(m.linked_at)}</td>
+          <td class="mono">${esc(m.username || "—")}</td><td>${roleCell(m)}</td><td>${accessCell(m)}</td><td>${fmtDate(m.linked_at)}</td>
           <td>${admin && !m.is_me ? `<button class="mini ghost" onclick="Views.tpaTeamRemoveFn('${m.user_sub}', '${esc((m.full_name || m.email || "").replace(/'/g, ""))}')">Remove</button>` : ""}</td></tr>`).join("")}</tbody></table>`
         : '<p class="muted">No employees yet.</p>';
       add.innerHTML = admin ? `<h3>Add an employee</h3>
@@ -11247,7 +11262,7 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
           <input name="full_name" placeholder="full name" required />
           <input name="email" type="email" data-email-check placeholder="work email — sign-in details go here" required />
           <select name="team_role" aria-label="Role">${roleOpts("STAFF")}</select>
-          ${limited ? "" : `<select name="client_id" aria-label="Client">${clientOpts(Api.program.tpaSelected().id)}</select>`}
+          ${oneClient ? "" : `<select name="access" aria-label="Access">${accessOpts(addDefault)}</select>`}
           <button class="mini">Add employee</button></form><div id="tpa-team-msg"></div>`
         : '<p class="muted">Ask one of your admins to add or remove employees.</p>';
     } catch (e) { list.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
@@ -11257,7 +11272,8 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
     const msg = document.getElementById("tpa-team-msg"), btn = form.querySelector("button");
     btn.disabled = true;
     try {
-      const r = await Api.program.tpaTeamAdd({ full_name: form.full_name.value, email: form.email.value, team_role: form.team_role.value, client_id: form.client_id ? form.client_id.value : "" });
+      const a = tpaAccessValue(form.access ? form.access.value : "");
+      const r = await Api.program.tpaTeamAdd({ full_name: form.full_name.value, email: form.email.value, team_role: form.team_role.value, client_id: a.client_id, group_id: a.group_id });
       msg.innerHTML = `<p class="ok">Added — ${esc(r.note)}. Their username is <span class="mono">${esc(r.username)}</span>.</p>`;
       form.reset(); tpaTeamBox();
     } catch (e) { msg.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
@@ -11269,8 +11285,13 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
     catch (e) { UI.toast(e.message, { kind: "warn" }); }
     tpaTeamBox();
   }
-  async function tpaTeamClientFn(sub, role, clientId) {
-    try { await Api.program.tpaTeamRole(sub, role, clientId); UI.toast(clientId ? "Now limited to that client" : "Now covers all clients"); }
+  // "g:<id>" a provider group, "c:<id>" one client, "" the whole TPA.
+  function tpaAccessValue(v) {
+    return { group_id: v.startsWith("g:") ? v.slice(2) : "", client_id: v.startsWith("c:") ? v.slice(2) : "" };
+  }
+  async function tpaTeamClientFn(sub, role, value) {
+    const a = tpaAccessValue(value);
+    try { await Api.program.tpaTeamRole(sub, role, a); UI.toast(a.group_id ? "Now covers that provider group" : a.client_id ? "Now limited to that client" : "Now covers all clients"); }
     catch (e) { UI.toast(e.message, { kind: "warn" }); }
     tpaTeamBox();
   }
@@ -12030,7 +12051,7 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
           <span><b>Each client's own card or bank account</b><span class="muted"> — one charge per client, on the method saved for it</span></span></label>
         <div class="pay-sub" data-for="CLIENT"><table class="tbl"><thead><tr><th>Client</th><th class="num">Disputes</th><th class="num">Fees</th><th>Charged to</th></tr></thead><tbody>${clientRows}</tbody></table>
           ${clientsReady < clients.length ? `<p class="muted">${clients.length - clientsReady} client${clients.length - clientsReady === 1 ? " has" : "s have"} nothing ready on file; ${clients.length - clientsReady === 1 ? "its" : "their"} disputes stay unpaid this time.</p>` : ""}</div>
-        ${(window._tpaLogin || {}).client_scope ? "" : `<label class="pay-opt"><input type="radio" name="source" value="TPA" ${ownReady.length ? "" : "disabled"} ${!clientsReady && ownReady.length ? "checked" : ""} />
+        ${(window._tpaLogin || {}).client_scope || (window._tpaLogin || {}).group_scope ? "" : `<label class="pay-opt"><input type="radio" name="source" value="TPA" ${ownReady.length ? "" : "disabled"} ${!clientsReady && ownReady.length ? "checked" : ""} />
           <span><b>Your organization's card or bank account</b><span class="muted"> — one charge for all of them</span></span></label>
         <div class="pay-sub" data-for="TPA">${ownReady.length ? `<select name="own">${ownReady.map((m) => `<option value="${esc(m.id)}">${methodWords(m).replace(/<[^>]+>/g, "")}</option>`).join("")}</select>`
           : `<span class="muted">Nothing saved yet.</span> <button type="button" class="mini" onclick="Views.tpaMethodAdd('')">Add a card or bank account</button>`}</div>`}

@@ -42,19 +42,16 @@ import (
 // payer is the organization paying: a TPA or a health plan.
 type payer struct {
 	kind, id, name, email string // kind: tpa | plan
-	clientID              string // a TPA login limited to one client: it pays for, and sees, that client only (tpa_client_scope.go)
+	clientID              string // a limited TPA login's scope key: it pays for, and sees, its client or its group's clients only (tpa_client_scope.go)
 }
 
 // payerClientFilter is the client a payer's list is narrowed to: its login's own, or the ?client_id= a whole-TPA login
 // chose. The id comes back from the database, so it is safe to put in a query. ok=false: not this TPA's client.
 func (s *server) payerClientFilter(r *http.Request, tenant string, py payer) (string, bool) {
-	if py.clientID != "" {
-		return py.clientID, true
-	}
 	if py.kind != "tpa" {
 		return "", true
 	}
-	return s.tpaClientParam(r, tenant, py.id)
+	return s.scopedClientParam(r, tenant, py.id, py.clientID)
 }
 
 // inClientSQL narrows a query on a case id column to one client's disputes; id from payerClientFilter or tpaClientFilter.
@@ -62,7 +59,7 @@ func inClientSQL(col, clientID string) string {
 	if clientID == "" {
 		return ""
 	}
-	return " AND " + col + " IN (SELECT co.case_id FROM public.case_origin co WHERE co.client_id::text='" + clientID + "')"
+	return " AND " + col + " IN (SELECT co.case_id FROM public.case_origin co WHERE " + tpaScopeLiteralSQL("co.client_id", clientID) + ")"
 }
 
 func (py payer) originCol() string {
@@ -94,7 +91,7 @@ func (s *server) payerFor(r *http.Request, tenant, kind string) (payer, error) {
 	if err != nil {
 		return payer{}, err
 	}
-	return payer{kind: "tpa", id: o.ID, name: o.Name, email: o.ContactEmail, clientID: o.ClientScope}, nil
+	return payer{kind: "tpa", id: o.ID, name: o.Name, email: o.ContactEmail, clientID: o.Scope()}, nil
 }
 
 // feeScope narrows what a checkout pays for.
@@ -123,7 +120,7 @@ func (s *server) unpaidFees(ctx context.Context, tenant string, py payer, sc fee
 	args := []any{tenant, py.id}
 	if py.clientID != "" {
 		args = append(args, py.clientID)
-		q += fmt.Sprintf(` AND o.client_id::text=$%d`, len(args))
+		q += " AND " + tpaScopeSQL("o.client_id", fmt.Sprintf("$%d", len(args)))
 	}
 	if sc.batchID != "" {
 		args = append(args, sc.batchID)
@@ -243,7 +240,7 @@ func (s *server) disputePay(kind string) http.HandlerFunc {
 func (s *server) payerOwnsCase(ctx context.Context, tenant string, py payer, caseID string) bool {
 	var ok bool
 	_ = s.db.QueryRow(ctx, fmt.Sprintf(`SELECT EXISTS(SELECT 1 FROM public.case_origin WHERE tenant=$1 AND case_id=$2 AND %s::text=$3
-		AND ($4::text='' OR client_id::text=$4))`, py.originCol()), tenant, caseID, py.id, py.clientID).Scan(&ok)
+		AND `+tpaScopeSQL("client_id", "$4")+`)`, py.originCol()), tenant, caseID, py.id, py.clientID).Scan(&ok)
 	return ok
 }
 

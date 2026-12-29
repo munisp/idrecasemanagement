@@ -43,13 +43,16 @@ func (s *server) orgDocumentsZip(kind string) http.HandlerFunc {
 			args = append(args, ids)
 			where += fmt.Sprintf(" AND o.case_id = ANY($%d)", len(args))
 		}
-		c := q.Get("client_id")
-		if py.clientID != "" { // a client's login: that client's documents, whatever it asks for
-			c = py.clientID
-		}
-		if c != "" && kind == "tpa" {
-			args = append(args, c)
-			where += fmt.Sprintf(" AND o.client_id::text=$%d", len(args))
+		if kind == "tpa" { // a limited login: its own clients' documents, whatever it asks for
+			c, ok := s.scopedClientParam(r, tenant, py.id, py.clientID)
+			if !ok {
+				http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
+				return
+			}
+			if c != "" {
+				args = append(args, c)
+				where += " AND " + tpaScopeSQL("o.client_id", fmt.Sprintf("$%d", len(args)))
+			}
 		}
 		if p := q.Get("party_id"); p != "" && kind == "hp" {
 			args = append(args, p)

@@ -203,6 +203,10 @@ func (s *server) tpaPaymentSetup(w http.ResponseWriter, r *http.Request) {
 	if org.ClientScope != "" { // a client's login saves methods for that client, never for the TPA
 		in.ClientID = org.ClientScope
 	}
+	if org.GroupScope != "" && (in.ClientID == "" || !s.clientInScope(r.Context(), tenant, org.Scope(), in.ClientID)) {
+		http.Error(w, `{"error":"choose one of your group's clients"}`, http.StatusBadRequest)
+		return // a group's login saves methods for one of the group's clients, never for the TPA
+	}
 	ownerKind, ownerID, name, email := "tpa", org.ID, org.Name, org.ContactEmail
 	if in.ClientID != "" {
 		if s.db.QueryRow(r.Context(), `SELECT party_name, coalesce(contact_email,'') FROM public.tpa_clients WHERE tenant=$1 AND tpa_id::text=$2 AND id::text=$3`,
@@ -355,7 +359,7 @@ func (s *server) tpaPaymentSetupConfirm(w http.ResponseWriter, r *http.Request) 
 	}
 	var owner, ownerClient string
 	_ = s.db.QueryRow(r.Context(), `SELECT tpa_id::text, coalesce(client_id::text,'') FROM public.tpa_payment_methods WHERE id::text=$1`, m.ID).Scan(&owner, &ownerClient)
-	if owner != org.ID || (org.ClientScope != "" && ownerClient != org.ClientScope) {
+	if owner != org.ID || (org.Scope() != "" && (ownerClient == "" || !s.clientInScope(r.Context(), tenant, org.Scope(), ownerClient))) {
 		http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
 		return
 	}
@@ -373,6 +377,13 @@ func (s *server) tpaSavedMethodsList(w http.ResponseWriter, r *http.Request) {
 	clientID := r.URL.Query().Get("client_id")
 	if org.ClientScope != "" { // never the TPA's own methods, nor another client's
 		clientID = org.ClientScope
+	}
+	if org.GroupScope != "" { // a group's login: one of its clients' methods, never the TPA's own
+		var ok bool
+		if clientID, ok = s.scopedClientParam(r, tenant, org.ID, org.Scope()); !ok || clientID == org.Scope() {
+			writeJSON(w, http.StatusOK, map[string]any{"payment_methods": []savedMethod{}})
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"payment_methods": s.savedMethods(r.Context(), tenant, org.ID, clientID)})
 }

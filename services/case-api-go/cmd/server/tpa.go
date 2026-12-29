@@ -57,7 +57,13 @@ type tpaOrg struct {
 	TeamRole        string `json:"team_role"`
 	ClientScope     string `json:"client_scope"`
 	ClientScopeName string `json:"client_scope_name"`
+	// GroupScope: the provider group the login is limited to ("" = not limited to a group): every client in it.
+	GroupScope     string `json:"group_scope"`
+	GroupScopeName string `json:"group_scope_name"`
 }
+
+// Scope is the login's scope key (tpa_client_scope.go): "" the whole TPA, its client, or its provider group.
+func (o *tpaOrg) Scope() string { return scopeKey(o.ClientScope, o.GroupScope) }
 
 // tpaForPrincipal resolves the caller's TPA org (linked via tpa_users).
 func (s *server) tpaForPrincipal(r *http.Request, tenant string) (*tpaOrg, error) {
@@ -65,11 +71,14 @@ func (s *server) tpaForPrincipal(r *http.Request, tenant string) (*tpaOrg, error
 	var o tpaOrg
 	err := s.db.QueryRow(r.Context(), `
 		SELECT t.id, t.name, t.contact_name, t.contact_email, t.status, t.claim_code,
-		       u.team_role, coalesce(u.client_id::text,''), coalesce(cl.party_name,'')
+		       u.team_role, coalesce(u.client_id::text,''), coalesce(cl.party_name,''),
+		       coalesce(u.group_id::text,''), coalesce(gr.name,'')
 		FROM public.tpa_users u JOIN public.tpas t ON t.id = u.tpa_id
 		LEFT JOIN public.tpa_clients cl ON cl.id = u.client_id
+		LEFT JOIN public.tpa_provider_groups gr ON gr.id = u.group_id
 		WHERE u.tenant=$1 AND u.user_sub=$2`, tenant, p.Subject).
-		Scan(&o.ID, &o.Name, &o.ContactName, &o.ContactEmail, &o.Status, &o.InviteCode, &o.TeamRole, &o.ClientScope, &o.ClientScopeName)
+		Scan(&o.ID, &o.Name, &o.ContactName, &o.ContactEmail, &o.Status, &o.InviteCode, &o.TeamRole, &o.ClientScope, &o.ClientScopeName,
+			&o.GroupScope, &o.GroupScopeName)
 	if err != nil {
 		return nil, fmt.Errorf("no TPA organization linked to your account — claim one with your claim code")
 	}
@@ -405,6 +414,17 @@ func (s *server) tpaAddClient(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"party_name required"}`, http.StatusBadRequest)
 		return
 	}
+	if org.ClientScope != "" {
+		http.Error(w, `{"error":"forbidden: a client's login cannot add clients"}`, http.StatusForbidden)
+		return
+	}
+	if org.GroupScope != "" { // a group's login adds clients to its own group, whatever the request says
+		if org.TeamRole == "FINANCE" {
+			http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
+			return
+		}
+		in.GroupID = org.GroupScope
+	}
 	if msg := s.tpaGroupUsable(r, tenant, org.ID, in.GroupID); msg != "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
 		return
@@ -456,7 +476,7 @@ func (s *server) tpaListClients(w http.ResponseWriter, r *http.Request) {
 		       coalesce(l.filename,'') AS auth_letter, coalesce(l.uploaded_at::text,'') AS auth_letter_at
 		FROM public.tpa_clients c LEFT JOIN public.tpa_provider_groups g ON g.id=c.group_id
 		LEFT JOIN public.tpa_client_letters l ON l.tenant=c.tenant AND l.client_id=c.id AND l.ended_at IS NULL
-		WHERE c.tenant=$1 AND c.tpa_id=$2 AND ($3::text='' OR c.id::text=$3) ORDER BY lower(coalesce(g.name,'~')), c.party_name`, tenant, org.ID, clientID)
+		WHERE c.tenant=$1 AND c.tpa_id=$2 AND `+tpaScopeSQL("c.id", "$3")+` ORDER BY lower(coalesce(g.name,'~')), c.party_name`, tenant, org.ID, clientID)
 	writeJSON(w, http.StatusOK, map[string]any{"clients": rows})
 }
 
@@ -534,7 +554,7 @@ func (s *server) tpaIntake(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"client_id required"}`, http.StatusBadRequest)
 		return
 	}
-	if org.ClientScope != "" && in.ClientID != org.ClientScope { // a client's login files for that client only
+	if !s.clientInScope(r.Context(), tenant, org.Scope(), in.ClientID) { // a client's (or group's) login files for its own clients only
 		http.Error(w, `{"error":"client not found"}`, http.StatusNotFound)
 		return
 	}
@@ -692,7 +712,7 @@ func (s *server) tpaDashboard(w http.ResponseWriter, r *http.Request) {
 		FROM public.case_origin o
 		JOIN public.tpa_clients cl ON cl.id = o.client_id
 		JOIN tenant_%s.cases c ON c.id::text = o.case_id
-		WHERE o.tenant=$1 AND o.tpa_id=$2 AND ($3::text='' OR o.client_id::text=$3)
+		WHERE o.tenant=$1 AND o.tpa_id=$2 AND `+tpaScopeSQL("o.client_id", "$3")+`
 		ORDER BY o.created_at DESC LIMIT 500`, sanitizeTenant(tenant)), tenant, orgID, clientID)
 	if err != nil {
 		http.Error(w, `{"error":"db"}`, http.StatusInternalServerError)
