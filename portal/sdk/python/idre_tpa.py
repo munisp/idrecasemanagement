@@ -13,6 +13,8 @@ One file, one dependency (`requests`). Python 3.9+.
 """
 from __future__ import annotations
 
+import base64
+import datetime
 import mimetypes
 import os
 import time
@@ -23,7 +25,7 @@ from typing import IO, Any, Iterable, Optional, Union
 import requests
 
 __version__ = "1.0.0"
-__all__ = ["IdreClient", "IdreError", "Claim", "ENVIRONMENTS", "DOCUMENT_SLOTS"]
+__all__ = ["IdreClient", "IdreError", "Claim", "ENVIRONMENTS", "DOCUMENT_SLOTS", "REQUIRED_PACKET_DOCUMENTS", "PACKET_PROVIDER_TYPES", "PACKET_PLAN_TYPES", "PACKET_SERVICE_TYPES", "filing_details", "signature_data_url"]
 
 #: Where each environment lives. Keys belong to one environment: make test keys on the test site.
 ENVIRONMENTS = {
@@ -46,6 +48,46 @@ _READING = ("PENDING", "ANALYZING")
 
 FileLike = Union[str, os.PathLike, IO[bytes]]
 
+
+
+# The packet form's choices, spelled exactly as the server accepts them.
+PACKET_PROVIDER_TYPES = ("Hospital", "Other Inpatient Facility", "DME/Medical Supplier", "Chiropractor", "Podiatrist",
+                         "Physical/Occupational/Speech Therapy", "Rural Hospital", "Physician/Medical Group", "Laboratory/Imaging",
+                         "Dentist", "Home Health Agency", "Transportation", "Pharmacy", "Other")
+PACKET_PLAN_TYPES = ("Commercial HMO", "Medicaid HMO", "Prepaid Health Plan", "Exclusive Provider Organization (EPO)",
+                     "Major Medical Expense Health Insurance Policy (PPO)", "Medicaid", "Other")
+PACKET_SERVICE_TYPES = ("Hospital Inpatient", "Hospital Outpatient", "Professional", "Other")
+
+# The documents every filing packet must say it includes.
+REQUIRED_PACKET_DOCUMENTS = ("claim_forms", "denials_eobs", "florida_license", "final_determination_letter")
+
+
+def signature_data_url(png: Union[str, os.PathLike, bytes]) -> str:
+    """The signer's signature, from a PNG file (or its bytes), as the data URL `filing_details` needs (at most 200 KB)."""
+    raw = png if isinstance(png, bytes) else Path(png).read_bytes()
+    if not raw.startswith(b"\x89PNG"):
+        raise ValueError("the signature must be a PNG image")
+    return "data:image/png;base64," + base64.b64encode(raw).decode()
+
+
+def filing_details(*, provider_type: str, health_plan: str, plan_type: str, type_of_service: str, claims_submitted: int,
+                   certified_by_name: str, certified_by_title: str, signature: Union[str, os.PathLike, bytes],
+                   certified_on: Optional[str] = None, documents_submitted: Iterable[str] = REQUIRED_PACKET_DOCUMENTS,
+                   **other: Any) -> dict:
+    """The filing packet's required answers, for `file_dispute(..., details=...)`.
+
+    `provider_type`, `plan_type` and `type_of_service` take one of PACKET_PROVIDER_TYPES, PACKET_PLAN_TYPES and
+    PACKET_SERVICE_TYPES; for "Other" pass provider_type_other=, plan_type_other= or
+    type_of_service_other= too. `signature` is a PNG file of the signer's signature (or its bytes or data URL).
+    Signing certifies the filing is true, so `certified_by_name` must be the real person. Any other packet answer
+    can be passed by its name.
+    """
+    sig = signature if isinstance(signature, str) and signature.startswith("data:image/png") else signature_data_url(signature)
+    return {"packet_provider_type": provider_type, "health_plan": health_plan, "plan_type": plan_type,
+            "type_of_service": type_of_service, "claims_submitted": int(claims_submitted),
+            "packet_documents_submitted": list(documents_submitted), "certification_agreed": True,
+            "certified_by_name": certified_by_name, "certified_by_title": certified_by_title,
+            "certified_on": certified_on or datetime.date.today().isoformat(), "certified_signature": sig, **other}
 
 class IdreError(Exception):
     """The API refused a request or couldn't be reached.
@@ -219,17 +261,17 @@ class IdreClient:
         The filing is the program's filing packet, so it needs the same fields as the portal's form. Every claim needs
         a `claim_number` and a `date_of_final_determination` (or `date_of_denial`). `details` must carry:
 
-            packet_provider_type   "Hospital", "Physician/Medical Group", … (or "Other" + provider_type_other)
+            packet_provider_type   one of PACKET_PROVIDER_TYPES (or "Other" + provider_type_other)
             health_plan            the plan's name
-            plan_type              e.g. "Medicaid", "Commercial HMO" (or "Other" + plan_type_other)
-            type_of_service        e.g. "Professional", "Facility" (or "Other" + type_of_service_other)
+            plan_type              one of PACKET_PLAN_TYPES (or "Other" + plan_type_other)
+            type_of_service        one of PACKET_SERVICE_TYPES (or "Other" + type_of_service_other)
             claims_submitted       number of claims (>= 1)
             packet_documents_submitted  ["claim_forms", "denials_eobs", "florida_license", "final_determination_letter"]
             certification_agreed   True, with certified_by_name, certified_by_title, certified_on (YYYY-MM-DD)
             certified_signature    the signature as a data URL ("data:image/png;base64,…")
 
-        A missing one is refused with HTTP 400 "the filing packet is not complete"; the error's body lists each
-        problem (`IdreError.body["problems"]`).
+        `filing_details(...)` builds them. A missing one is refused with HTTP 400 "the filing packet is not complete";
+        the error's body lists each problem (`IdreError.body["problems"]`).
         """
         claims = list(claims)
         total = sum(c.disputed_cents for c in claims) if disputed_amount_cents is None else disputed_amount_cents

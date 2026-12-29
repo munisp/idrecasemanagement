@@ -43,7 +43,7 @@ idre = IdreClient.from_env()
 ## 3. File a dispute
 
 ```python
-from idre_tpa import Claim, DOCUMENT_SLOTS
+from idre_tpa import Claim, DOCUMENT_SLOTS, filing_details
 
 # The provider you file for (once per provider).
 client_id = idre.add_client("Coral Gables Imaging", contact_email="billing@coralimaging.example")["client_id"]
@@ -56,11 +56,17 @@ for slot in DOCUMENT_SLOTS:          # EOB, ITEMIZED_BILL, PROOF_OF_COVERAGE, OP
     idre.upload_document(package_id, slot, f"docs/{slot}.pdf")   # OFFER_SUBSTANTIATION, IDRE_ATTESTATION
 documents = idre.wait_for_package(package_id)   # each file is read automatically: a minute or two
 
+# The filing packet's answers, as on the portal's filing form, and the signed certification.
+details = filing_details(
+    provider_type="Physician/Medical Group", health_plan="Gulf Health Plan", plan_type="Commercial HMO",
+    type_of_service="Professional", claims_submitted=1,
+    certified_by_name="Ada Obi", certified_by_title="Billing manager", signature="signature.png",
+)
 filed = idre.file_dispute(
     client_id, "Gulf Health Plan",
-    [Claim(claim_number="4471", date_of_service="2026-08-02",
+    [Claim(claim_number="4471", date_of_service="2026-08-02", date_of_final_determination="2026-10-01",
            billed_cents=300_000, paid_cents=175_000, disputed_cents=125_000)],
-    package_id=package_id, other_party_email="disputes@gulfhealth.example", in_network="no",
+    package_id=package_id, other_party_email="disputes@gulfhealth.example", in_network="no", details=details,
 )
 print(filed["case_number"], filed["status"])     # e.g. FL26-001203 AWAITING_PAYMENT
 ```
@@ -68,6 +74,11 @@ print(filed["case_number"], filed["status"])     # e.g. FL26-001203 AWAITING_PAY
 Each document gets a verdict: `ACCEPTED`, `NEEDS_REVIEW` or `REJECTED`. A verdict is a note for the reviewer and
 never blocks a filing. `IdreClient.notes_for_reviewer(documents)` lists the slots that weren't accepted, so you can
 send a better copy before filing if you like.
+
+Every filing carries the filing packet: each claim needs its `date_of_final_determination` (or `date_of_denial`),
+and `details` holds the packet form's required answers and the certification, signed with a PNG of the signer's
+signature. `filing_details(...)` builds `details`. A filing without them is refused with HTTP 400 "the filing packet
+is not complete", and `error.body["problems"]` lists what is missing.
 
 A complete script is in [`example_file_dispute.py`](example_file_dispute.py).
 
