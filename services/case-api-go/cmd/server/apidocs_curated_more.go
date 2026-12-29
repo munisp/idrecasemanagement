@@ -38,7 +38,7 @@ var (
 		"details": map[string]any{"packet_provider_type": "Physician/Medical Group", "health_plan": "Gulf Health Plan", "plan_type": "Commercial HMO",
 			"type_of_service": "Professional", "claims_submitted": 1,
 			"packet_documents_submitted": []string{"claim_forms", "denials_eobs", "florida_license", "final_determination_letter"},
-			"certification_agreed":       true, "certified_by_name": "Ada Obi", "certified_by_title": "Billing manager", "certified_on": "2026-12-23",
+			"certification_agreed":       true, "certified_by_name": "Megan Carter", "certified_by_title": "Billing manager", "certified_on": "2026-12-23",
 			"certified_signature": "data:image/png;base64,iVBORw0KGgo…"},
 	}
 

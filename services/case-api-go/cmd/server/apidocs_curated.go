@@ -91,7 +91,7 @@ var (
 	}
 	keyList = map[string]any{"api_keys": []map[string]any{{
 		"id": "0b8e…", "label": "Claims system", "client_id": "api-key-claims-system-3fa91c", "team_role": "STAFF",
-		"limited_to_client": "", "created_by": "Ada Obi", "created_at": "2026-11-04T10:00:00Z", "last_used_at": "2026-11-04T10:05:12Z", "revoked_at": nil,
+		"limited_to_client": "", "created_by": "Megan Carter", "created_at": "2026-11-04T10:00:00Z", "last_used_at": "2026-11-04T10:05:12Z", "revoked_at": nil,
 	}}, "token_url": "https://keycloak-servers.newfire.app/realms/idre/protocol/openid-connect/token"}
 
 	docRequestsAnswer = map[string]any{"open": 1, "requests": []map[string]any{{"id": "9d1…", "case_id": "79f…", "case_number": "FL26-001203", "side": "PROVIDER",
@@ -138,7 +138,7 @@ var apiCurated = func() map[string]apiDoc {
 	m := map[string]apiDoc{
 		// ── TPA: organization ───────────────────────────────────────────
 		"GET /tpa/me": {Summary: "Your TPA", Description: "Your organization and your login's standing in it. A good first call to check a key works.",
-			Response: map[string]any{"tpa": map[string]any{"id": "c1a…", "name": "Sunrise Billing Partners", "contact_name": "Ada Obi", "contact_email": "ada@sunrise.example",
+			Response: map[string]any{"tpa": map[string]any{"id": "c1a…", "name": "Sunrise Billing Partners", "contact_name": "Megan Carter", "contact_email": "megan.carter@sunrise.example",
 				"status": "ACTIVE", "invite_code": nil, "team_role": "STAFF", "client_scope": "", "client_scope_name": ""}}},
 		"GET /tpa/team": {Summary: "Your team", Description: "The people with logins at your TPA (API keys are listed separately)."},
 

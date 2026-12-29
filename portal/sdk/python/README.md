@@ -60,7 +60,7 @@ documents = idre.wait_for_package(package_id)   # each file is read automaticall
 details = filing_details(
     provider_type="Physician/Medical Group", health_plan="Gulf Health Plan", plan_type="Commercial HMO",
     type_of_service="Professional", claims_submitted=1,
-    certified_by_name="Ada Obi", certified_by_title="Billing manager", signature="signature.png",
+    certified_by_name="Megan Carter", certified_by_title="Billing manager", signature="signature.png",
 )
 filed = idre.file_dispute(
     client_id, "Gulf Health Plan",
