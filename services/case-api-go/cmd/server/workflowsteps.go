@@ -153,6 +153,21 @@ func buildWorkflowSteps(f wfFacts) []wfStep {
 	// nothing about how far the case has got.
 	early := map[string]bool{}
 	add := func(key, label, role, action string, isDone bool, hint string) {
+		// An email that reads as its letter (mail_letter.go) waits for that letter: while the letter sits in QA, the
+		// step is QA's -- not "Draft it" again, which could only say the letter is waiting (2026-12-29).
+		if mk := strings.TrimPrefix(action, "letter:"); mk != action && !isDone {
+			for _, lk := range letterTextKeys(mk) {
+				if f.Generated[lk] && !f.GeneratedPassed[lk] {
+					name := mailLetterNames[mk]
+					if name == "" {
+						name = "letter"
+					}
+					label, role, action = "Approve the "+name+" in QA", "QA", "qa:"+lk
+					hint = "The letter was made and waits in the QA gate. Once it is approved, draft the email: it reads as the letter and links it."
+					break
+				}
+			}
+		}
 		steps = append(steps, wfStep{Key: key, Label: label, Owner: wfOwnerLabels[role], OwnerRoles: []string{role},
 			Action: action, Hint: hint})
 		done[key] = isDone
