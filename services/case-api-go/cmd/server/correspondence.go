@@ -337,6 +337,11 @@ func (s *server) draftCorrespondence(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": msg})
 		return
 	}
+	// An email that links its office letter (acceptance, ineligible...) waits for that letter (mail_letter.go).
+	if msg := s.mailLetterRefusal(r, tenant, caseID, tpl.Key); msg != "" {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": msg})
+		return
+	}
 	// Resolve the template's role-keyed to/cc policy to real addresses when
 	// the caller didn't already supply them -- previously the template's
 	// own to/cc config was never actually used for anything, only its
@@ -355,6 +360,13 @@ func (s *server) draftCorrespondence(w http.ResponseWriter, r *http.Request) {
 	bodyText := in.Body
 	if strings.TrimSpace(bodyText) == "" {
 		bodyText = tpl.Body // program standard text (FL: verbatim source templates)
+	}
+	// {letter_text}: the email reads as its letter (mail_letter.go) -- so it waits for the letter.
+	if t, ok := s.withLetterText(r.Context(), tenant, caseID, tpl.Key, bodyText); ok {
+		bodyText = t
+	} else {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "This email reads as its letter: generate the letter first and let it pass QA, then write the email."})
+		return
 	}
 	// No cost estimate requested: the acceptance email carries no estimate language (the paragraphs about one go).
 	if tpl.Key == "acceptance" && s.estimateDeclined(r, tenant, caseID) {
@@ -450,6 +462,9 @@ func (s *server) draftCorrespondence(w http.ResponseWriter, r *http.Request) {
 		// preliminary review letter and the filing party's documentation.
 		if _, ok := letterBundles[tpl.Key]; ok {
 			objectKey = caseSetPrefix + tpl.Key
+		}
+		if k, _, ok := s.mailLetterDoc(r.Context(), tenant, caseID, tpl.Key); ok {
+			objectKey = k // the case's own letter, never another document ("" = none: the refusal above stops it first)
 		}
 		link := ""
 		if objectKey != "" {
