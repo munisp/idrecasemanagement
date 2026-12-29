@@ -338,7 +338,7 @@ func (s *server) draftCorrespondence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// An email that links its office letter (acceptance, ineligible...) waits for that letter (mail_letter.go).
-	if msg := s.mailLetterRefusal(r.Context(), tenant, caseID, tpl.Key); msg != "" {
+	if msg := s.mailLetterRefusal(r, tenant, caseID, tpl.Key); msg != "" {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": msg})
 		return
 	}
