@@ -749,6 +749,8 @@ const Api = (() => {
       tpaBulkCheckout: (id, body) => req("POST", `${t()}/tpa/disputes/bulk/${id}/checkout`, body || {}),
       tpaFees: () => req("GET", `${t()}/tpa/fees${tpaCq()}`),
       // Fee payments: the server works out what is owed; these only name the scope.
+      hpInvoices: () => req("GET", `${t()}/hp/invoices`),
+      partyInvoicePay: (kind, invId) => req("POST", `${t()}/${kind === "hp" ? "hp" : "tpa"}/invoices/${invId}/pay`, {}),
       payDispute: (kind, caseId, from, body) => req("POST", `${t()}/${kind === "hp" ? "hp" : "tpa"}/disputes/${caseId}/pay${from ? "?from=" + from : ""}`, body),
       disputeDocAdd: (kind, caseId, file) => {
         const fd = new FormData(); fd.append("file", file);
