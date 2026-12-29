@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strings"
 )
 
 // mailLetterParts: the email template -> the office letter(s) its link carries, the newest of them.
@@ -90,4 +91,70 @@ func (s *server) mailLetterCarries(ctx context.Context, tenant, caseID, mailKey 
 		return "nothing yet — the " + mailLetterNames[mailKey] + " isn't generated, or hasn't passed QA", true
 	}
 	return name, true
+}
+
+// {letter_text} (2026-12-29, "why can't the emails say the same thing"): the email reads as its letter does -- the
+// letter's own words, as lettergen filled them in (its QA item's text), from the RE: line on. The dates of service
+// and member names stay in the linked letter only: an email is no place for a patient's details.
+const letterTextToken = "{letter_text}"
+
+// letterTextParts: the letters an email may quote, newest first among them.
+var letterTextParts = map[string][]string{
+	"plan_notification": {"plan_notification_letter"},
+	"final_order":       {"cover_letter_final_notice"},
+}
+
+func letterTextKeys(mailKey string) []string {
+	if k, ok := letterTextParts[mailKey]; ok {
+		return k
+	}
+	return mailLetterParts[mailKey]
+}
+
+// letterText: the newest released letter's text for this email, PHI lines out; "" when there is none.
+func (s *server) letterText(ctx context.Context, tenant, caseID, mailKey string) string {
+	keys := letterTextKeys(mailKey)
+	if len(keys) == 0 {
+		return ""
+	}
+	var body string
+	_ = s.db.QueryRow(ctx, `SELECT coalesce(body,'') FROM public.qa_reviews WHERE tenant=$1 AND case_id::text=$2
+		AND channel='letter' AND artifact = ANY($3::text[]) AND status IN ('APPROVED','SENT') ORDER BY created_at DESC LIMIT 1`,
+		tenant, caseID, keys).Scan(&body)
+	return letterEmailText(body)
+}
+
+// letterEmailText: a letter's text as an email body -- from its RE: line (the letterhead, date and address block are
+// the email's own header), without the Date(s) of Service and Member Name(s) lines.
+func letterEmailText(body string) string {
+	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	start := 0
+	for i, ln := range lines {
+		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(ln)), "RE:") {
+			start = i
+			break
+		}
+	}
+	var out []string
+	for _, ln := range lines[start:] {
+		t := strings.ToLower(strings.TrimSpace(ln))
+		if strings.HasPrefix(t, "date(s) of service") || strings.HasPrefix(t, "dates of service") ||
+			strings.HasPrefix(t, "date of service") || strings.HasPrefix(t, "member name") {
+			continue
+		}
+		out = append(out, strings.TrimRight(ln, " \t"))
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
+}
+
+// withLetterText fills {letter_text}; ok=false when the email quotes a letter the case doesn't have (released) yet.
+func (s *server) withLetterText(ctx context.Context, tenant, caseID, mailKey, body string) (string, bool) {
+	if !strings.Contains(body, letterTextToken) {
+		return body, true
+	}
+	t := s.letterText(ctx, tenant, caseID, mailKey)
+	if t == "" {
+		return body, false
+	}
+	return strings.ReplaceAll(body, letterTextToken, t), true
 }
