@@ -227,6 +227,9 @@ func (s *server) provisionAPIKey(ctx context.Context, tenant string, org *apiKey
 		"standardFlowEnabled":       false,
 		"implicitFlowEnabled":       false,
 		"directAccessGrantsEnabled": false,
+		// The developer page's Try it console gets the key's token from the browser: the sign-in service answers it only
+		// from the portal's own address (CORS). Nothing else changes: the key still only does client credentials.
+		"webOrigins": []string{strings.TrimRight(s.cfg.PortalBaseURL, "/")},
 		"protocolMappers": []map[string]any{{
 			"name": "groups", "protocol": "openid-connect", "protocolMapper": "oidc-group-membership-mapper",
 			"config": map[string]string{"full.path": "true", "claim.name": "groups", "access.token.claim": "true", "id.token.claim": "false", "userinfo.token.claim": "false"},

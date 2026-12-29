@@ -130,6 +130,7 @@ func (s *server) buildAPISpec(r *http.Request, aud apiAudience) map[string]any {
 			continue
 		}
 		op := s.apiOperation(rt, path, rel, inTenant, aud)
+		op["x-codeSamples"] = []map[string]string{{"lang": "Shell", "label": "curl", "source": curlSample(rt.Method, path, op, "https://"+requestHost(r))}}
 		tagSet[op["tags"].([]string)[0]] = true
 		if paths[path] == nil {
 			paths[path] = map[string]any{}
@@ -439,7 +440,11 @@ func apiIntro(aud apiAudience, base, tokenURL string) string {
 		"## 2. Get a token\n\n" +
 		"Exchange the key for an access token (valid 5 minutes; get a new one when it expires):\n\n" +
 		"```\ncurl -s " + tokenURL + " \\\n  -d grant_type=client_credentials \\\n  -d client_id=$IDRE_CLIENT_ID \\\n  -d client_secret=$IDRE_CLIENT_SECRET\n```\n\n" +
-		"The answer's `access_token` goes in every call: `Authorization: Bearer <access_token>`.\n\n" +
+		"The answer's `access_token` goes in every call: `Authorization: Bearer <access_token>`. Every endpoint below shows a ready curl command; " +
+		"they read the token from `$TOKEN`, so keep it in one first:\n\n" +
+		"```\nTOKEN=$(curl -s " + tokenURL + " -d grant_type=client_credentials \\\n  -d client_id=$IDRE_CLIENT_ID -d client_secret=$IDRE_CLIENT_SECRET | jq -r .access_token)\n```\n\n" +
+		"Ids in a path are shell variables too (`$CASE_ID`, `$CLIENT_ID`…): set them, or paste the id in their place. " +
+		"To try a call without a terminal, use **Try it** at the top of this page.\n\n" +
 		"## 3. Call the API\n\n" +
 		"Every path starts with `/v1/tenants/{tenant}`, where `{tenant}` is your state program (e.g. `fl`).\n\n" + first + "\n" +
 		"## Environments\n\n" +
