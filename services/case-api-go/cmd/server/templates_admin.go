@@ -82,6 +82,7 @@ var templatePlaceholders = []map[string]string{
 	{"token": "{agency_salutation}", "meaning": "How emails to the Agency open, e.g. Dear Mr. Hoeler and Ms. Rooks,"},
 	{"token": "{share_link}", "meaning": "A secure upload link, created when the message is sent"},
 	{"token": "{download_link}", "meaning": "A secure download link, created when the message is sent"},
+	{"token": "{letter_text}", "meaning": "The words of this email's letter, as generated for the case (no dates of service or member names); the email waits until the letter has passed QA"},
 }
 
 var templateRecipientRoles = []string{"requester", "filing_party", "provider", "health_plan", "provider_or_plan",
@@ -668,7 +669,8 @@ func (s *server) previewTemplate(w http.ResponseWriter, r *http.Request) {
 		_ = s.db.QueryRow(r.Context(), fmt.Sprintf(
 			`SELECT id::text FROM tenant_%s.cases ORDER BY opened_at DESC LIMIT 1`, sanitizeTenant(tenant))).Scan(&caseID)
 	}
-	links := strings.NewReplacer("{share_link}", "[secure upload link]", "{download_link}", "[secure download link]")
+	links := strings.NewReplacer("{share_link}", "[secure upload link]", "{download_link}", "[secure download link]",
+		letterTextToken, "[the letter's text, as generated for the case]")
 	var caseNumber string
 	_ = s.db.QueryRow(r.Context(), fmt.Sprintf(
 		`SELECT case_number FROM tenant_%s.cases WHERE id::text=$1`, sanitizeTenant(tenant)), caseID).Scan(&caseNumber)
