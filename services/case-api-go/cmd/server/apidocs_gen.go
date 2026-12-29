@@ -1272,7 +1272,7 @@ var genHandlerDocs = map[string]string{
 	"webhookEmit":                   "webhookEmit queues one event for every active webhook of the organization (\"tpa:<id>\" / \"plan:<id>\") that wants\nit. eventID makes it idempotent: the same id is queued once per webhook.",
 	"webhookNotice":                 "webhookNotice: a notice to an organization is also its event (called from notifyOrg).",
 	"webhookOwned":                  "webhookOwned: the webhook in the path, if it is the caller organization's.",
-	"webhookSeedWatch":              "webhookSeedWatch: what the organization's disputes look like now, so the next change is seen as one.",
+	"webhookSeedWatch":              "webhookSeedWatch: what the organization's disputes look like now, so the next change is seen as one.\nRows left from an earlier webhook are refreshed: nothing watched them while no webhook was on.",
 	"webhookTest":                   "webhookTest sends webhook.test now and says what came back (it is kept in the deliveries too).",
 	"winProbability":                "winProbability: historical outcomes for disputes with the same payer and\noverlapping procedure codes, from actual determinations (which party's\nsealed offer was selected). Guards against small-sample theater: under 5\ndeterminations the response says so instead of quoting a number.",
 	"withCaseNumbers":               "qaQueue lists pending QA reviews; qaDecision approves/rejects. Approving a\nPENDING review marks it SENT and writes the correspondence log — nothing\nreaches a party without passing the gate.\nwithCaseNumbers adds each row's case_number (from its case_id), so the QA gate shows the case people know.",
