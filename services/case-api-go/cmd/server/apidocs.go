@@ -444,7 +444,7 @@ func apiIntro(aud apiAudience, base, tokenURL string) string {
 		"they read the token from `$TOKEN`, so keep it in one first:\n\n" +
 		"```\nTOKEN=$(curl -s " + tokenURL + " -d grant_type=client_credentials \\\n  -d client_id=$IDRE_CLIENT_ID -d client_secret=$IDRE_CLIENT_SECRET | jq -r .access_token)\n```\n\n" +
 		"Ids in a path are shell variables too (`$CASE_ID`, `$CLIENT_ID`…): set them, or paste the id in their place. " +
-		"To try a call without a terminal, use **Try it** at the top of this page.\n\n" +
+		"To try a call without a terminal: press **Authorize** at the top of this page and enter your key, then press **Try it** under any request, fill in its fields and press **Run**. The answer appears under the request.\n\n" +
 		"## 3. Call the API\n\n" +
 		"Every path starts with `/v1/tenants/{tenant}`, where `{tenant}` is your state program (e.g. `fl`).\n\n" + first + "\n" +
 		"## Environments\n\n" +
