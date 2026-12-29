@@ -267,6 +267,16 @@ var apiCurated = func() map[string]apiDoc {
 				"other_party_email": docStr("Where the other side's notices go."), "other_party_npi": docStr("The provider's NPI."),
 				"notes": docStr(""), "packet": packetSchema,
 			}, Required: []string{"party_id", "disputed_amount_cents", "other_party_name"}}, Status: "201"},
+		"GET /hp/calendar": {Summary: "Your plan's calendar",
+			Description: "What is due on your plan's disputes: your response deadlines (RESPONSE_DUE), unpaid invoices (INVOICE_DUE, FEE_DUE), " +
+				"documents the office asked for (DOCS_DUE), the recommendation to AHCA to watch (DECISION_DUE) and your plan's tasks (TASK, TASK_DONE for 45 days). " +
+				"`tab` says where in the portal's health plan area each one is handled.",
+			Response: []map[string]any{{"ref": "resp:e57f…", "kind": "RESPONSE_DUE", "label": "Your response is due — FL26-001304", "due": "2027-01-12",
+				"case_id": "e57f…", "case_number": "FL26-001304", "detail": "Add your documents and submit your response in Disputes against us; with no response by this date, a default determination follows", "tab": "against"}}},
+		"POST /hp/tasks": {Summary: "Add a task for your plan", Description: "Shared by everyone at your plan; it shows on GET /hp/calendar.",
+			Body: &apiBody{Properties: map[string]any{"subject": docStr("Up to 300 characters."), "due_date": docStr("YYYY-MM-DD."), "case_id": docStr("A dispute your plan answers or filed (optional).")}, Required: []string{"subject", "due_date"}},
+			Status: "201", Response: map[string]any{"id": "3c9e…"}},
+		"POST /hp/tasks/{taskId}/done": {Summary: "Mark a task done", Response: map[string]any{"status": "DONE"}},
 		"GET /hp/invoices": {Summary: "Your plan's invoices",
 			Description: "The review invoices billed to your plan, on the disputes you answer or filed, newest first (VOID ones left out). Each open one can be paid with POST /hp/invoices/{invId}/pay.",
 			Response: map[string]any{"invoices": []map[string]any{{"invoice_id": "8a1d…", "invoice_no": "FL26-001304-HP", "kind": "REVIEW_FEE", "amount_cents": 125000,

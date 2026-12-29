@@ -1020,6 +1020,9 @@ func main() {
 		r.Get("/tpa/onboarding", s.tpaOnboardingBoard) // roster readiness
 		// Health plan onboarding (healthplan_onboarding.go): payer-side mirror.
 		r.Post("/hp/claim", s.claimHealthPlan)
+		r.Get("/hp/calendar", s.hpCalendar)                    // the plan's deadlines and tasks (hp_calendar.go)
+		r.Post("/hp/tasks", s.hpTaskCreate)                    // a task for the whole plan
+		r.Post("/hp/tasks/{taskId}/done", s.hpTaskDone)
 		r.Post("/hp/unlink", s.hpUnlink) // staff: stop acting for a plan
 		// The other side of disputes (respondents.go): a plan answers the
 		// disputes filed against it (a TPA files; it does not answer).
