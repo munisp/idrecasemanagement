@@ -1329,7 +1329,21 @@ const Views = (() => {
     if (!st || !st.can_act) return; // can_act already says whether it is open (the next step, or any with order off)
     const a = st.action;
     if (a.startsWith("review:")) return reviewRecordFn(id); // a further reviewer's own review (SOP step 10)
-    const open = (sel) => { const el = document.querySelector(sel); if (el) { CaseLayout.reveal(el); el.open = true; el.scrollIntoView({ behavior: "smooth", block: "start" }); } };
+    // open(section, form): opens the section and, when the step has a form of its own inside it, lands on that form and
+    // marks it -- one person may hold several roles (a tenant admin holds them all) and see every role's form in the
+    // section, so the step must say which one is its own.
+    const open = (sel, inner) => {
+      const el = document.querySelector(sel);
+      if (!el) return;
+      CaseLayout.reveal(el); el.open = true;
+      const target = (inner && el.querySelector(inner)) || el;
+      target.scrollIntoView({ behavior: "smooth", block: inner ? "center" : "start" });
+      if (inner && target !== el) {
+        target.classList.remove("wf-focus"); void target.offsetWidth; target.classList.add("wf-focus");
+        const first = target.querySelector("input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([readonly])");
+        if (first) setTimeout(() => first.focus({ preventScroll: true }), 400);
+      }
+    };
     if (a.startsWith("letter:")) {
       const tpl = a.slice(7), sel = document.querySelector('#p-send select[name="template"]');
       if (sel) { sel.value = tpl; corrTemplateBody(sel); }
@@ -1337,7 +1351,8 @@ const Views = (() => {
     }
     if (a.startsWith("qa:") || a.startsWith("send:")) { location.hash = "#/qa"; return; }
     if (a === "eligibility" || a === "aor_confirm") return open("#p-elig-details");
-    if (a === "summary" || a === "summary_info" || a === "summary_verify") return open("#p-summary-details");
+    if (a === "summary_verify") return open("#p-summary-details", ".summary-verify"); // the Coder's check, below the Admin's form
+    if (a === "summary" || a === "summary_info") return open("#p-summary-details");
     if (a.startsWith("checklist:")) return open("#case-checklist"); // client feedback 2026-12-19: the Eligibility checklist
     if (a === "estimate") return open("#p-estimate-details");
     if (a === "invoice") {

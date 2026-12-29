@@ -335,6 +335,10 @@ button:disabled,.button:disabled,select:disabled{opacity:.55;cursor:not-allowed}
 /* change confirmation flash (rows, fields after a successful mutation) */
 @keyframes flashOk{0%{background:var(--success-bg)}100%{background:transparent}}
 .flash-ok{animation:flashOk 1.4s ease-out}
+/* the form a step's button leads to (wfAct) */
+@keyframes wfFocus{0%{box-shadow:0 0 0 3px var(--focus-ring)}100%{box-shadow:0 0 0 3px transparent}}
+.wf-focus{animation:wfFocus 2.4s ease-out;border-radius:8px}
+@media (prefers-reduced-motion:reduce){.wf-focus{animation:none;box-shadow:0 0 0 2px var(--focus-ring)}}
 
 /* view transitions — every route render fades/slides in */
 @keyframes viewIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
