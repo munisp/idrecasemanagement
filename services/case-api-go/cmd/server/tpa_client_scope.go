@@ -120,6 +120,7 @@ var tpaScopedRoutes = []tpaScopedRoute{
 	tpaRoute("POST", `^/tpa/payment-methods/setup/`+anyID+`/confirm$`, "", true, true),
 	tpaRoute("DELETE", `^/tpa/payment-methods/`+anyID+`$`, "method", true, true),
 	tpaRoute("POST", `^/tpa/disputes/`+anyID+`/pay$`, "case", true, true),
+	tpaRoute("POST", `^/tpa/invoices/`+anyID+`/pay$`, "", true, true), // the handler checks the invoice is in the login's scope
 	tpaRoute("GET", `^/tpa/disputes/`+anyID+`/fee$`, "case", true, true),
 	// Bulk filings' payment, for a whole-TPA Finance login (a batch can span clients).
 	tpaRoute("GET", `^/tpa/disputes/bulk$`, "", true, false),
