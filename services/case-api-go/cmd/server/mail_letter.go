@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strings"
 )
 
@@ -62,23 +63,71 @@ func (s *server) mailLetterDoc(ctx context.Context, tenant, caseID, mailKey stri
 }
 
 // mailLetterRefusal: why this email can't be drafted yet -- its letter isn't generated, or hasn't passed QA. "" when
-// it can (or the email carries no office letter).
-func (s *server) mailLetterRefusal(ctx context.Context, tenant, caseID, mailKey string) string {
+// it can (or the email carries no office letter). A letter not made yet is asked for here (2026-12-29: the Admin at
+// "Draft the Acceptance letter" was sent to find a Generate button first): it goes to QA, and the email follows.
+func (s *server) mailLetterRefusal(r *http.Request, tenant, caseID, mailKey string) string {
+	ctx := r.Context()
 	key, _, applies := s.mailLetterDoc(ctx, tenant, caseID, mailKey)
 	if !applies || key != "" {
 		return ""
 	}
 	letter := mailLetterNames[mailKey]
+	keys := s.mailLetterKeys(ctx, tenant, mailKey)
 	var status string
 	_ = s.db.QueryRow(ctx, `SELECT status FROM public.qa_reviews WHERE tenant=$1 AND case_id::text=$2 AND channel='letter'
-		AND artifact = ANY($3::text[]) ORDER BY created_at DESC LIMIT 1`, tenant, caseID, s.mailLetterKeys(ctx, tenant, mailKey)).Scan(&status)
+		AND artifact = ANY($3::text[]) ORDER BY created_at DESC LIMIT 1`, tenant, caseID, keys).Scan(&status)
+	after := " The email can be written as soon as QA approves the letter (it reads as the letter and links it)."
 	switch {
 	case status == "REJECTED":
-		return "The " + letter + " was sent back in QA. Correct it and generate it again; this email links it, so it can be written once the letter has passed QA."
+		return "The " + letter + " was sent back in QA: correct it (see the QA note) and generate it again from the Mail tab, Generate a letter." + after
 	case status != "":
-		return "The " + letter + " is waiting for QA. This email links it, so it can be written once the letter has passed QA."
+		return "The " + letter + " is waiting for QA (QA queue)." + after
 	}
-	return "Generate the " + letter + " first (Letters and documents, then Generate). This email links it, so it can be written once the letter has passed QA."
+	want := s.mailLetterToMake(ctx, tenant, caseID, mailKey, keys)
+	if want == "" {
+		return "Generate the " + letter + " first: the Mail tab, Generate a letter." + after
+	}
+	if s.letterRepeat(ctx, tenant, caseID, want) == "" {
+		var caseNumber string
+		_ = s.db.QueryRow(ctx, fmt.Sprintf(`SELECT case_number FROM tenant_%s.cases WHERE id::text=$1`, sanitizeTenant(tenant)), caseID).Scan(&caseNumber)
+		by := "system"
+		if p, ok := ctx.Value(ctxPrincipal{}).(principal); ok {
+			by = displayName(p)
+		}
+		if err := s.enqueueLetter(r, tenant, caseID, caseNumber, want, by); err != nil {
+			return "Generate the " + letter + " first: the Mail tab, Generate a letter." + after
+		}
+	}
+	return "The " + letter + " is being made now and goes to the QA queue in a few seconds." + after
+}
+
+// mailLetterToMake: which of the email's letters this case needs -- the partial acceptance when some claims were
+// found ineligible, otherwise the email's own letter.
+func (s *server) mailLetterToMake(ctx context.Context, tenant, caseID, mailKey string, keys []string) string {
+	has := func(k string) bool {
+		for _, x := range keys {
+			if x == k {
+				return true
+			}
+		}
+		return false
+	}
+	if mailKey == "acceptance" {
+		var partial bool
+		_ = s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM public.case_claims WHERE tenant=$1 AND case_id::text=$2 AND status='INELIGIBLE')`,
+			tenant, caseID).Scan(&partial)
+		if partial && has("partial_acceptance_letter") {
+			return "partial_acceptance_letter"
+		}
+		if has("acceptance_letter") {
+			return "acceptance_letter"
+		}
+		return ""
+	}
+	if len(keys) > 0 {
+		return keys[0]
+	}
+	return ""
 }
 
 // mailLetterCarries: the preview's words for what the link gives, for an email that carries an office letter.
