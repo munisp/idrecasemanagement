@@ -148,6 +148,7 @@
         !window.confirm("This is the production site: " + o.method + " changes real data. Send it?")) return;
     var t0 = performance.now();
     $("try-send").disabled = true;
+    show(0, "Sending…", ""); $("try-status").textContent = "Sending"; $("try-status").className = "st";
     fetch(url(o, false), init).then(function (r) {
       var ms = Math.round(performance.now() - t0), ct = r.headers.get("content-type") || "";
       var meta = ["X-RateLimit-Remaining", "Retry-After"].map(function (h) { return r.headers.get(h) ? h + ": " + r.headers.get(h) : ""; }).filter(Boolean).join(" · ");
