@@ -955,7 +955,7 @@ func (s *server) tpaOnboardingBoard(w http.ResponseWriter, r *http.Request) {
 		        FROM public.tpa_packages pk WHERE pk.tenant=c.tenant AND pk.client_id=c.id AND pk.status<>'FILED'),
 		       coalesce(g.name,'')
 		FROM public.tpa_clients c LEFT JOIN public.tpa_provider_groups g ON g.id=c.group_id
-		WHERE c.tenant=$1 AND c.tpa_id=$2 AND ($3::text='' OR c.id::text=$3) ORDER BY c.party_name`,
+		WHERE c.tenant=$1 AND c.tpa_id=$2 AND `+tpaScopeSQL("c.id", "$3")+` ORDER BY c.party_name`,
 		tenant, org.ID, clientID)
 	if err != nil {
 		http.Error(w, `{"error":"db"}`, http.StatusInternalServerError)

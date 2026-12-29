@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // Every rule of the boundary, without a database: what a client's login, a Finance login and both may reach.
 func TestTPAScopedDecision(t *testing.T) {
@@ -95,5 +98,55 @@ func TestDraftsAreOpenToEveryLogin(t *testing.T) {
 	}
 	if d, _, _ := accessDecision(principal{Roles: []string{"TPA"}}, "PUT", "/drafts/tpa-file"); d != "allow" {
 		t.Errorf("outside login refused its own draft: %s", d)
+	}
+}
+
+// A provider group's login: what a client's login may reach, checked against the group, plus adding clients.
+func TestTPAGroupScopedDecision(t *testing.T) {
+	const id = "11111111-1111-1111-1111-111111111111"
+	group := tpaLogin{TPAID: "t", GroupID: "g1", Role: "ADMIN"}
+	groupFinance := tpaLogin{TPAID: "t", GroupID: "g1", Role: "FINANCE"}
+	clientAdmin := tpaLogin{TPAID: "t", ClientID: "c1", Role: "ADMIN"}
+	for _, x := range []struct {
+		name         string
+		l            tpaLogin
+		method, path string
+		allowed      bool
+		check        string
+	}{
+		{"group restricted", group, "GET", "/tpa/clients", true, ""},
+		{"group dispute checked", group, "GET", "/cases/" + id, true, "case"},
+		{"group client path checked", group, "PUT", "/tpa/clients/" + id + "/profile", true, "client"},
+		{"group adds clients", group, "POST", "/tpa/clients", true, ""},
+		{"group adds people", group, "POST", "/tpa/team", true, ""},
+		{"group finance cannot add clients", groupFinance, "POST", "/tpa/clients", false, ""},
+		{"client still cannot add clients", clientAdmin, "POST", "/tpa/clients", false, ""},
+		{"group cannot move clients between groups", group, "PUT", "/tpa/clients/" + id + "/group", false, ""},
+		{"group cannot edit groups", group, "PATCH", "/tpa/groups/" + id, false, ""},
+		{"group bulk filing closed", group, "POST", "/tpa/disputes/bulk", false, ""},
+		{"group invite code closed", group, "POST", "/tpa/invite-code", false, ""},
+	} {
+		if !x.l.restricted() {
+			t.Fatalf("%s: a group login must be restricted", x.name)
+		}
+		allowed, check, _ := tpaScopedDecision(x.l, x.method, x.path)
+		if allowed != x.allowed || (allowed && check != x.check) {
+			t.Errorf("%s: got allowed=%v check=%q, want %v %q", x.name, allowed, check, x.allowed, x.check)
+		}
+	}
+}
+
+func TestTPAScopeKey(t *testing.T) {
+	if k := (tpaLogin{GroupID: "g"}).scope(); k != "group:g" {
+		t.Errorf("group key %q", k)
+	}
+	if k := (tpaLogin{ClientID: "c"}).scope(); k != "c" {
+		t.Errorf("client key %q", k)
+	}
+	if (tpaLogin{Role: "STAFF"}).restricted() {
+		t.Error("a whole-TPA staff login is not restricted")
+	}
+	if q := tpaScopeLiteralSQL("o.client_id", "group:x'y"); strings.Contains(q, "x'y") {
+		t.Errorf("a quote must not reach the query: %s", q)
 	}
 }

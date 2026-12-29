@@ -698,7 +698,8 @@ const Api = (() => {
       tpaAddClient: (body) => req("POST", `${t()}/tpa/clients`, body),
       tpaTeam: () => req("GET", `${t()}/tpa/team`),
       tpaTeamAdd: (body) => req("POST", `${t()}/tpa/team`, body),
-      tpaTeamRole: (sub, role, clientId) => req("PATCH", `${t()}/tpa/team/${encodeURIComponent(sub)}`, clientId === undefined ? { team_role: role } : { team_role: role, client_id: clientId }),
+      // access: undefined leaves what the login covers; otherwise { client_id, group_id } ("" both = the whole TPA).
+      tpaTeamRole: (sub, role, access) => req("PATCH", `${t()}/tpa/team/${encodeURIComponent(sub)}`, access === undefined ? { team_role: role } : { team_role: role, client_id: access.client_id || "", group_id: access.group_id || "" }),
       tpaTeamRemove: (sub) => req("DELETE", `${t()}/tpa/team/${encodeURIComponent(sub)}`),
       tpaGroups: () => req("GET", `${t()}/tpa/groups`),
       tpaGroupAdd: (body) => req("POST", `${t()}/tpa/groups`, body),

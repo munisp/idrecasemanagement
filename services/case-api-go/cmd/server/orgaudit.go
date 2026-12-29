@@ -216,7 +216,8 @@ func (s *server) orgAuditLog(kind string) http.HandlerFunc {
 				return
 			}
 			if clientID != "" { // entries on the client's disputes, or naming it; the id comes from the database
-				clientCond = " AND (a.payload LIKE '%" + clientID + "%'" + " OR a.case_id IN (SELECT co.case_id FROM public.case_origin co WHERE co.client_id::text='" + clientID + "'))"
+				clientCond = " AND (EXISTS(SELECT 1 FROM public.tpa_clients sc WHERE sc.tenant=a.tenant AND " + tpaScopeLiteralSQL("sc.id", clientID) +
+					" AND a.payload LIKE '%'||sc.id::text||'%')" + " OR a.case_id IN (SELECT co.case_id FROM public.case_origin co WHERE " + tpaScopeLiteralSQL("co.client_id", clientID) + "))"
 			}
 		} else {
 			org, err := s.healthPlanForPrincipal(r, tenant)

@@ -142,6 +142,10 @@ func (s *server) tpaEditDispute(w http.ResponseWriter, r *http.Request) {
 	changed := map[string]any{}
 	party, partyType := oldParty, oldPartyType
 	if in.ClientID != nil && *in.ClientID != oldClientID {
+		if !s.clientInScope(r.Context(), tenant, org.Scope(), *in.ClientID) { // a limited login moves disputes among its own clients only
+			http.Error(w, `{"error":"client not found"}`, http.StatusNotFound)
+			return
+		}
 		var clientStatus string
 		err := tx.QueryRow(r.Context(), `
 			SELECT party_name, party_type, status FROM public.tpa_clients
