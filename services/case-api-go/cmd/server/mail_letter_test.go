@@ -25,3 +25,13 @@ func TestLetterEmailText(t *testing.T) {
 		t.Fatal("the estimate paragraph must still drop when no estimate is requested")
 	}
 }
+
+func TestLetterLinkAboveSignOff(t *testing.T) {
+	letter := "RE: X\n\nDear A:\n\nBody.\n\nSincerely,\nCapitol Bridge\ncc: AHCA"
+	before, after, _ := strings.Cut("{letter_text}\n\nLink: L", letterTextToken)
+	i := signOffAt(letter)
+	got := before + strings.TrimSpace(letter[:i]) + "\n\n" + strings.TrimSpace(after) + "\n\n" + letter[i:]
+	if !strings.Contains(got, "Body.\n\nLink: L\n\nSincerely,\nCapitol Bridge\ncc: AHCA") {
+		t.Fatalf("%q", got)
+	}
+}
