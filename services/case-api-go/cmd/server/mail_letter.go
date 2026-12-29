@@ -26,7 +26,11 @@ var mailLetterParts = map[string][]string{
 var mailLetterNames = map[string]string{
 	"acceptance": "Acceptance Letter", "ineligible": "Ineligible Dispute Letter", "dismissal": "Dismissal Letter",
 	"withdrawal": "Withdrawal Letter", "plan_opt_out": "Plan Opt-out Letter", "rfi": "Request for Additional Information letter",
+	"plan_notification": "Health Plan Notification letter", "final_order": "Cover Letter",
 }
+
+// mailLetterAlso: letters an email's package needs besides the one it reads as -- made with it when missing.
+var mailLetterAlso = map[string][]string{"plan_notification": {"fl_plan_packet"}}
 
 // mailLetterKeys: the letters of this email the program has (its letter_templates); none -> the email carries no
 // office letter here and keeps the old link.
@@ -67,12 +71,27 @@ func (s *server) mailLetterDoc(ctx context.Context, tenant, caseID, mailKey stri
 // "Draft the Acceptance letter" was sent to find a Generate button first): it goes to QA, and the email follows.
 func (s *server) mailLetterRefusal(r *http.Request, tenant, caseID, mailKey string) string {
 	ctx := r.Context()
-	key, _, applies := s.mailLetterDoc(ctx, tenant, caseID, mailKey)
-	if !applies || key != "" {
+	var keys []string
+	if _, ok := mailLetterParts[mailKey]; ok {
+		key, _, applies := s.mailLetterDoc(ctx, tenant, caseID, mailKey)
+		if !applies || key != "" {
+			return ""
+		}
+		keys = s.mailLetterKeys(ctx, tenant, mailKey)
+	} else if parts, ok := letterTextParts[mailKey]; ok {
+		// An email that only reads as its letter (the plan notification, the Final Order cover email).
+		for _, k := range parts {
+			if s.programHasLetter(ctx, tenant, k) {
+				keys = append(keys, k)
+			}
+		}
+		if len(keys) == 0 || s.letterText(ctx, tenant, caseID, mailKey) != "" {
+			return ""
+		}
+	} else {
 		return ""
 	}
 	letter := mailLetterNames[mailKey]
-	keys := s.mailLetterKeys(ctx, tenant, mailKey)
 	var status string
 	_ = s.db.QueryRow(ctx, `SELECT status FROM public.qa_reviews WHERE tenant=$1 AND case_id::text=$2 AND channel='letter'
 		AND artifact = ANY($3::text[]) ORDER BY created_at DESC LIMIT 1`, tenant, caseID, keys).Scan(&status)
@@ -87,18 +106,38 @@ func (s *server) mailLetterRefusal(r *http.Request, tenant, caseID, mailKey stri
 	if want == "" {
 		return "Generate the " + letter + " first: the Mail tab, Generate a letter." + after
 	}
-	if s.letterRepeat(ctx, tenant, caseID, want) == "" {
-		var caseNumber string
-		_ = s.db.QueryRow(ctx, fmt.Sprintf(`SELECT case_number FROM tenant_%s.cases WHERE id::text=$1`, sanitizeTenant(tenant)), caseID).Scan(&caseNumber)
-		by := "system"
-		if p, ok := ctx.Value(ctxPrincipal{}).(principal); ok {
-			by = displayName(p)
+	var caseNumber string
+	_ = s.db.QueryRow(ctx, fmt.Sprintf(`SELECT case_number FROM tenant_%s.cases WHERE id::text=$1`, sanitizeTenant(tenant)), caseID).Scan(&caseNumber)
+	by := "system"
+	if p, ok := ctx.Value(ctxPrincipal{}).(principal); ok {
+		by = displayName(p)
+	}
+	toMake := []string{want}
+	for _, k := range mailLetterAlso[mailKey] {
+		var has bool
+		_ = s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM public.qa_reviews WHERE tenant=$1 AND case_id::text=$2 AND channel='letter'
+			AND artifact=$3 AND status <> 'REJECTED')`, tenant, caseID, k).Scan(&has)
+		if !has && s.programHasLetter(ctx, tenant, k) {
+			toMake = append(toMake, k)
 		}
-		if err := s.enqueueLetter(r, tenant, caseID, caseNumber, want, by); err != nil {
+	}
+	for _, k := range toMake {
+		if s.letterRepeat(ctx, tenant, caseID, k) != "" {
+			continue
+		}
+		if err := s.enqueueLetter(r, tenant, caseID, caseNumber, k, by); err != nil {
 			return "Generate the " + letter + " first: the Mail tab, Generate a letter." + after
 		}
 	}
 	return "The " + letter + " is being made now and goes to the QA queue in a few seconds." + after
+}
+
+// programHasLetter: the program has this letter template (letter_templates).
+func (s *server) programHasLetter(ctx context.Context, tenant, key string) bool {
+	var has bool
+	_ = s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM public.program_rules, jsonb_array_elements(coalesce(config->'letter_templates','[]'::jsonb)) t
+		WHERE tenant=$1 AND t->>'key'=$2)`, tenant, key).Scan(&has)
+	return has
 }
 
 // mailLetterToMake: which of the email's letters this case needs -- the partial acceptance when some claims were
