@@ -76,6 +76,11 @@ func (s *server) previewCorrespondence(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(bodyText) == "" {
 		bodyText = tpl.Body
 	}
+	if t, ok := s.withLetterText(r.Context(), tenant, caseID, tpl.Key, bodyText); ok {
+		bodyText = t
+	} else {
+		bodyText = strings.ReplaceAll(bodyText, letterTextToken, "[the letter's text — once the letter is generated and has passed QA]")
+	}
 	if tpl.Key == "acceptance" && s.estimateDeclined(r, tenant, caseID) {
 		bodyText = dropEstimateParagraphs(bodyText)
 	}
