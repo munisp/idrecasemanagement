@@ -1011,6 +1011,9 @@ func main() {
 		r.Get("/hp/fees", s.orgFees("hp"))
 		r.Post("/hp/fees/checkout", s.hpFeesCheckout)
 		r.Post("/hp/disputes/{caseId}/pay", s.disputePay("hp"))
+		r.Get("/hp/invoices", s.hpInvoices)                           // the invoices billed to the plan (party_invoices.go)
+		r.Post("/hp/invoices/{invId}/pay", s.partyInvoicePay("hp"))   // pay one in the portal, by bank account
+		r.Post("/tpa/invoices/{invId}/pay", s.partyInvoicePay("tpa")) // the TPA's, from its Finance list
 		r.Get("/hp/disputes/{caseId}/fee", s.disputeFee("hp"))
 		r.Post("/hp/fees/checkout/{groupId}/confirm", s.checkoutConfirm("hp"))
 		r.Post("/hp/fees/checkout/{groupId}/cancel", s.checkoutCancel("hp"))

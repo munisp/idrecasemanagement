@@ -158,7 +158,13 @@ func (s *server) createCheckout(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"forbidden: requires CASE_MANAGER, PM, FINANCE, FEDERAL_ADMIN, or PLATFORM_ADMIN"}`, http.StatusForbidden)
 		return
 	}
-	invID := chi.URLParam(r, "invId")
+	s.invoiceCheckout(w, r, tenant, chi.URLParam(r, "invId"), "", r.URL.Query().Get("method"))
+}
+
+// invoiceCheckout opens a Stripe checkout for one open invoice. back is the portal page to return to ("" = the case
+// page, for staff); method is "card", "bank" or "" (an initial fee then goes by card, another invoice by Stripe's
+// default page). The party portals use it too (party_invoices.go), after checking the invoice is theirs.
+func (s *server) invoiceCheckout(w http.ResponseWriter, r *http.Request, tenant, invID, back, methodIn string) {
 	var caseID, invoiceNo, party, kind string
 	var amount int64
 	var status string
@@ -193,8 +199,11 @@ func (s *server) createCheckout(w http.ResponseWriter, r *http.Request) {
 
 	form := url.Values{}
 	form.Set("mode", "payment")
-	form.Set("success_url", s.cfg.PortalBaseURL+"/#/cases/"+caseID+"?paid=1")
-	form.Set("cancel_url", s.cfg.PortalBaseURL+"/#/cases/"+caseID)
+	if back == "" {
+		back = "#/cases/" + caseID
+	}
+	form.Set("success_url", s.cfg.PortalBaseURL+"/"+back+"?paid=1")
+	form.Set("cancel_url", s.cfg.PortalBaseURL+"/"+back)
 	form.Set("line_items[0][quantity]", "1")
 	form.Set("line_items[0][price_data][currency]", "usd")
 	form.Set("line_items[0][price_data][unit_amount]", strconv.FormatInt(amount, 10))
@@ -202,7 +211,7 @@ func (s *server) createCheckout(w http.ResponseWriter, r *http.Request) {
 		fmt.Sprintf("IDRE %s — invoice %s (%s)", strings.ReplaceAll(kind, "_", " "), invoiceNo, party))
 	// An initial fee is paid one way (?method=card, the default, or bank): by card with its card fee (card_fee.go).
 	var cardFee int64
-	if q := r.URL.Query().Get("method"); kind == "INITIAL_FEE" || q != "" {
+	if q := methodIn; kind == "INITIAL_FEE" || q != "" {
 		method := payMethodOf(q)
 		if method == payByCard {
 			_, cardFee = s.cardFees(r.Context(), tenant, []string{invID})
