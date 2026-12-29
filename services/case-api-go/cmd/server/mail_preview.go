@@ -117,6 +117,9 @@ func (s *server) previewCorrespondence(w http.ResponseWriter, r *http.Request) {
 
 // downloadLinkCarries: what a letter's download link would give its reader, in words.
 func (s *server) downloadLinkCarries(r *http.Request, tenant, caseID, tplKey string) string {
+	if words, ok := s.mailLetterCarries(r.Context(), tenant, caseID, tplKey); ok {
+		return words
+	}
 	if _, ok := letterBundles[tplKey]; ok {
 		docs := s.bundleDocs(r.Context(), tenant, caseID, tplKey)
 		if len(docs) == 0 {
