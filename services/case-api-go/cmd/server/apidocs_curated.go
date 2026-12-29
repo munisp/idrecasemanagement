@@ -225,7 +225,12 @@ var apiCurated = func() map[string]apiDoc {
 			Description: "Returns a payment page (`checkout_url`) for every unpaid fee, or charges saved methods (`source`). " +
 				"Payment is confirmed automatically; poll `GET …/tpa/fees` or the dispute.",
 			Body: checkoutBody, Status: "201", Response: checkoutAnswer},
-		"POST /tpa/disputes/{caseId}/pay":            {Summary: "Pay one dispute's fee", Body: checkoutBody, Status: "201", Response: checkoutAnswer},
+		"POST /tpa/disputes/{caseId}/pay": {Summary: "Pay one dispute's fee", Body: checkoutBody, Status: "201", Response: checkoutAnswer},
+		"POST /tpa/invoices/{invId}/pay": {Summary: "Pay one review invoice",
+			Description: "Opens a secure payment page for one open review invoice billed to the provider side of your disputes (an initial fee is paid with the routes above). " +
+				"Paid by bank account (ACH): it clears in 3–5 business days, and the invoice shows PAID in GET /tpa/finance once it has. " +
+				"For your organization's admins and Finance logins: an API key (a STAFF login) gets 403, as for /tpa/finance. A login limited to clients or a provider group pays only theirs; another invoice is 404.",
+			Body: invoicePayBody, Response: invoicePayAnswer},
 		"POST /tpa/clients/{clientId}/fees/checkout": {Summary: "Pay one client's unpaid fees", Body: checkoutBody, Status: "201", Response: checkoutAnswer},
 		"POST /tpa/disputes/bulk/{batchId}/checkout": {Summary: "Pay a bulk filing's fees", Body: checkoutBody, Status: "201", Response: checkoutAnswer},
 
@@ -262,6 +267,13 @@ var apiCurated = func() map[string]apiDoc {
 				"other_party_email": docStr("Where the other side's notices go."), "other_party_npi": docStr("The provider's NPI."),
 				"notes": docStr(""), "packet": packetSchema,
 			}, Required: []string{"party_id", "disputed_amount_cents", "other_party_name"}}, Status: "201"},
+		"GET /hp/invoices": {Summary: "Your plan's invoices",
+			Description: "The review invoices billed to your plan, on the disputes you answer or filed, newest first (VOID ones left out). Each open one can be paid with POST /hp/invoices/{invId}/pay.",
+			Response: map[string]any{"invoices": []map[string]any{{"invoice_id": "8a1d…", "invoice_no": "FL26-001304-HP", "kind": "REVIEW_FEE", "amount_cents": 125000,
+				"status": "OPEN", "due_date": "2027-02-02", "paid_at": "", "issued": "2026-12-29", "case_id": "e57f…", "case_number": "FL26-001304", "payment_status": ""}}}},
+		"POST /hp/invoices/{invId}/pay": {Summary: "Pay one review invoice",
+			Description: "Opens a secure payment page for one open review invoice billed to your plan. Paid by bank account (ACH): it clears in 3–5 business days, and the invoice shows PAID in GET /hp/invoices once it has. An invoice that isn't your plan's is 404.",
+			Body:        invoicePayBody, Response: invoicePayAnswer},
 		"GET /hp/fees":                   {Summary: "What you owe", Response: map[string]any{"unpaid": 1, "amount_cents": 35000, "card_fee_cents": 1025}},
 		"POST /hp/fees/checkout":         {Summary: "Pay all unpaid fees", Body: checkoutBody, Status: "201", Response: checkoutAnswer},
 		"POST /hp/disputes/{caseId}/pay": {Summary: "Pay one dispute's fee", Body: checkoutBody, Status: "201", Response: checkoutAnswer},
@@ -291,3 +303,10 @@ var apiCurated = func() map[string]apiDoc {
 	}
 	return m
 }()
+
+// The invoice payment routes (party_invoices.go): no options -- the page is a bank-account (ACH) checkout.
+var (
+	invoicePayBody   = &apiBody{Properties: map[string]any{}, Example: map[string]any{}}
+	invoicePayAnswer = map[string]any{"payment_id": "51c2…", "checkout_url": "https://checkout.stripe.com/c/pay/cs_test_…",
+		"session_id": "cs_test_…", "amount_cents": 125000, "card_fee_cents": 0}
+)
