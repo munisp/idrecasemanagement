@@ -254,6 +254,17 @@ const Api = (() => {
       revoke: (kind, id) => req("DELETE", `${t()}/${kind === "staff" ? "" : kind + "/"}api-keys/${encodeURIComponent(id)}`),
       internalSpec: () => req("GET", `${t()}/api-docs/internal.json`),
     },
+    // Partner webhooks (webhooks.go): kind "tpa" | "hp".
+    webhooks: {
+      list: (kind) => req("GET", `${t()}/${kind}/webhooks`),
+      create: (kind, body) => req("POST", `${t()}/${kind}/webhooks`, body),
+      update: (kind, id, body) => req("PATCH", `${t()}/${kind}/webhooks/${encodeURIComponent(id)}`, body),
+      remove: (kind, id) => req("DELETE", `${t()}/${kind}/webhooks/${encodeURIComponent(id)}`),
+      rotate: (kind, id) => req("POST", `${t()}/${kind}/webhooks/${encodeURIComponent(id)}/rotate-secret`),
+      test: (kind, id) => req("POST", `${t()}/${kind}/webhooks/${encodeURIComponent(id)}/test`),
+      deliveries: (kind, id) => req("GET", `${t()}/${kind}/webhooks/${encodeURIComponent(id)}/deliveries`),
+      retry: (kind, id, did) => req("POST", `${t()}/${kind}/webhooks/${encodeURIComponent(id)}/deliveries/${encodeURIComponent(did)}/retry`),
+    },
     analytics: {
       payers: () => req("GET", `${t()}/analytics/payers`),
       fraudSignals: () => req("GET", `${t()}/analytics/fraud-signals`),
@@ -762,6 +773,9 @@ const Api = (() => {
       tpaFeeOptions: (scope) => req("POST", `${t()}/tpa/fees/options`, scope || {}),
       tpaFeeRun: (runId) => req("GET", `${t()}/tpa/fees/runs/${runId}`),
       tpaTaskCreate: (body) => req("POST", `${t()}/tpa/tasks`, body),
+      hpCalendar: () => req("GET", `${t()}/hp/calendar`),
+      hpTaskCreate: (body) => req("POST", `${t()}/hp/tasks`, body),
+      hpTaskDone: (id) => req("POST", `${t()}/hp/tasks/${id}/done`),
       tpaTaskDone: (id) => req("POST", `${t()}/tpa/tasks/${id}/done`),
       tpaSavedMethods: (clientId) => req("GET", `${t()}/tpa/payment-methods` + (clientId ? `?client_id=${encodeURIComponent(clientId)}` : "")),
       tpaMethodSetup: (clientId, label) => req("POST", `${t()}/tpa/payment-methods/setup`, { client_id: clientId || "", label: label || "" }),

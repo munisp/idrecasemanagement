@@ -115,3 +115,21 @@ func TestPickShareDoc(t *testing.T) {
 		t.Fatal("unknown doc accepted")
 	}
 }
+
+// A download link made without saying is watermarked; an upload link is not; an explicit choice is kept.
+func TestShareWatermarkDefault(t *testing.T) {
+	now := time.Now()
+	in := shareLinkInput{Kind: "download"}
+	if _, err := normalizeShareInput(&in, nil, now); err != nil || in.Watermark == nil || !*in.Watermark {
+		t.Fatalf("download without watermark: %v %v", err, in.Watermark)
+	}
+	in = shareLinkInput{Kind: "upload"}
+	if _, err := normalizeShareInput(&in, nil, now); err != nil || in.Watermark == nil || *in.Watermark {
+		t.Fatalf("upload: %v %v", err, in.Watermark)
+	}
+	off := false
+	in = shareLinkInput{Kind: "download", Watermark: &off}
+	if _, err := normalizeShareInput(&in, nil, now); err != nil || *in.Watermark {
+		t.Fatalf("explicit off not kept: %v", err)
+	}
+}

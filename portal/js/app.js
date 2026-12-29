@@ -243,7 +243,7 @@
   // staff-productivity feature, not part of a TPA's own workflow.
   if (!outside) links.push(["#/inbox", "✉", "My email"]);
   if (!outside) links.push(["#/timesheet", "⏱", "My timesheet"]);
-  if (!outside || has("TPA")) links.push(["#/calendar", "▨", "Calendar"]);
+  if (!outside || has("TPA") || (has("HEALTH_PLAN") && feature("healthplan_onboarding"))) links.push(["#/calendar", "▨", "Calendar"]);
   if (has("CASE_MANAGER", "FEDERAL_ADMIN", "PLATFORM_ADMIN")) links.push(["#/voice", "☎", "Voice console"]);
   if (has("PM", "FEDERAL_ADMIN", "STATE_AUDITOR", "PLATFORM_ADMIN", "TENANT_ADMIN")) links.push(["#/reports", "◫", "Reports"]);
   if (has("PM", "FINANCE", "FEDERAL_ADMIN", "PLATFORM_ADMIN", "TENANT_ADMIN")) links.push(["#/time", "⏱", "Team time"]);
@@ -276,7 +276,7 @@
   else links.push(["#/my-activity", "⌘", "Audit log"]);
   if (outside) links.push(["#/document-requests", "⇪", "Document requests"]);
   // Partner API keys: an organization's own (TPA admins / plan logins; the page explains who), every key for tenant admins.
-  if ((outside && has("TPA", "HEALTH_PLAN")) || has("FEDERAL_ADMIN", "PLATFORM_ADMIN", "TENANT_ADMIN")) links.push(["#/api-keys", "⌗", outside ? "API keys" : "Partner API keys"]);
+  if ((outside && has("TPA", "HEALTH_PLAN")) || has("FEDERAL_ADMIN", "PLATFORM_ADMIN", "TENANT_ADMIN")) links.push(["#/api-keys", "⌗", outside ? "API keys and webhooks" : "Partner API keys"]);
   if (!outside) links.push(["#/api-reference", "⌗", "API reference"]);
   menu = new Set(links.map(([h]) => h.slice(2)));
   }

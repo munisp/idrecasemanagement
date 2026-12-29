@@ -518,8 +518,8 @@ const CrmViews = (() => {
       cells += `<div class="cal-cell ${iso === todayISO ? "today" : ""} ${dayItems.length ? "has-items" : ""}">
         <span class="cal-num">${d}</span>
         ${dayItems.slice(0, 3).map((i) => `<div class="cal-chip ${chipCls(i.kind)}${calDone(i) ? " cal-done" : ""}"
-            title="${calDone(i) ? "Done — " : esc(i.kind) + " — "}${esc(i.label)}">${calDone(i) ? "✓ " : ""}${i.case_id
-              ? `<a href="#/cases/${esc(i.case_id)}">${esc(i.label)}</a>`
+            title="${calDone(i) ? "Done — " : esc(i.kind) + " — "}${esc(i.label)}">${calDone(i) ? "✓ " : ""}${calHref(i)
+              ? `<a href="${calHref(i)}">${esc(i.label)}</a>`
               : esc(i.label)}</div>`).join("")}
         ${dayItems.length > 3 ? `<span class="muted cal-more">+${dayItems.length - 3} more</span>` : ""}</div>`;
     }
@@ -532,6 +532,7 @@ const CrmViews = (() => {
   // the deadlines on its own disputes and its team's tasks (tpa_calendar.go).
   const CAL_KIND = {
     OFFER_WINDOW: ["stat", "⏱", "Offer window"], PERMISSION_DUE: ["stat", "⏱", "Permission due"],
+    RESPONSE_DUE: ["stat", "⏱", "Your response due"],
     FEE_DUE: ["pay", "$", "Fee due"], INVOICE_DUE: ["pay", "$", "Invoice due"],
     DOCS_DUE: ["docs", "⇪", "Documents due"],
     PLAN_RESPONSE: ["watch", "◷", "Plan's response due"], DECISION_DUE: ["watch", "§", "Recommendation due"],
@@ -544,22 +545,35 @@ const CrmViews = (() => {
     return `Done${at ? " " + fmtDate(at) : ""}${i.automatic ? " · automatically, when the case recorded it" : ""}`;
   };
   const calKind = (k) => CAL_KIND[k] || ["task", "•", k];
+  // A health plan's own login (not staff acting for one): its calendar is /hp/calendar (hp_calendar.go).
+  const calIsHP = () => Auth.can("HEALTH_PLAN") && !Auth.can("TPA", "CASE_MANAGER", "PM", "FINANCE", "CODER", "QA", "ATTORNEY", "ARBITRATOR", "TENANT_ADMIN", "FEDERAL_ADMIN", "PLATFORM_ADMIN");
+  // Where a calendar item opens: the case page, or for a health plan the tab of its own area that handles it.
+  const calHref = (i) => calIsHP() ? (i.tab ? `javascript:CrmViews.calGo('${esc(i.tab)}','${esc(i.case_id || "")}')` : "") : (i.case_id ? `#/cases/${esc(i.case_id)}` : "");
+  function calGo(tab, caseId) {
+    try {
+      localStorage.setItem("idre.hpTab", tab);
+      if (tab === "against" && caseId) sessionStorage.setItem("idre.hpOpen", caseId);
+    } catch { /* private window */ }
+    location.hash = "#/healthplan";
+  }
   async function calTaskDone(id) {
     try {
-      await (Auth.can("TPA") ? Api.program.tpaTaskDone(id) : Api.crm.completeTask(id));
+      await (calIsHP() ? Api.program.hpTaskDone(id) : Auth.can("TPA") ? Api.program.tpaTaskDone(id) : Api.crm.completeTask(id));
       UI.toast("Task done"); App.rerender();
     } catch (e) { UI.toast(e.message, { kind: "warn" }); }
   }
   async function calTaskAdd(form) {
     try {
-      await Api.program.tpaTaskCreate({ subject: form.subject.value, due_date: form.due.value, case_id: form.case_id.value });
+      const body = { subject: form.subject.value, due_date: form.due.value, case_id: form.case_id.value };
+      await (calIsHP() ? Api.program.hpTaskCreate(body) : Api.program.tpaTaskCreate(body));
       UI.toast("Task added"); App.rerender();
     } catch (e) { UI.toast(e.message, { kind: "warn" }); }
   }
   async function calendar() {
     try {
-      const items = await Api.cm.calendar();
-      const isTPA = Auth.can("TPA");
+      const isHP = calIsHP();
+      const items = await (isHP ? Api.program.hpCalendar() : Api.cm.calendar());
+      const isTPA = Auth.can("TPA") || isHP; // an organization's calendar: its disputes' deadlines and its team's tasks
       items.sort((a, b) => String(a.due).localeCompare(String(b.due)));
       const now = new Date();
       const state = { y: now.getFullYear(), m: now.getMonth() };
@@ -594,9 +608,9 @@ const CrmViews = (() => {
           <div class="cal-col">
             <div class="cal-heading">${open || d >= today ? heading(d) : new Date(d + "T00:00:00").toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" })} <span class="muted">(${groups[d].length}${doneN ? `, ${doneN} done` : ""})</span></div>
             <div class="cal-rows">${groups[d].map((i) => {
-              const linkable = !!i.case_id;
+              const href = calHref(i), linkable = !!href;
               const done = calDone(i);
-              return `<div class="cal-item ${linkable ? "link" : ""}${done ? " is-done" : ""}" ${linkable ? `onclick="location.hash='#/cases/${esc(i.case_id)}'"` : ""}>
+              return `<div class="cal-item ${linkable ? "link" : ""}${done ? " is-done" : ""}" ${linkable ? (href.startsWith("javascript:") ? `onclick="${href.slice(11)}"` : `onclick="location.hash='${href}'"`) : ""}>
                 <span class="cal-kind k-${done ? "done" : calKind(i.kind)[0]}" title="${esc(done ? "Done" : calKind(i.kind)[2])}">${done ? "✓" : calKind(i.kind)[1]}</span>
                 <span class="cal-label" title="${esc(i.label)}">${esc(i.label)}${done ? `<span class="cal-detail">${esc(calDoneNote(i))}</span>` : i.detail ? `<span class="cal-detail">${esc(i.detail)}</span>` : ""}</span>
                 ${i.kind === "TASK" && !done ? `<button class="mini" onclick="event.stopPropagation(); CrmViews.calTaskDone('${esc(i.ref)}')">Done</button>` : done ? `<span class="badge s-paid">Done</span>` : ""}
@@ -621,7 +635,7 @@ const CrmViews = (() => {
           <select name="case_id" aria-label="Dispute"><option value="">no dispute</option>${caseOpts.map(([id, n]) => `<option value="${esc(id)}">${esc(n)}</option>`).join("")}</select>
           <button class="mini">Add task</button></form>` : "";
       return `<div class="view-head"><h1>Calendar</h1>
-        <span class="muted">${isTPA ? "fees, documents and deadlines on your disputes, and your team's tasks" : "statutory clocks, offer windows, and task due dates"}</span></div>${taskForm}
+        <span class="muted">${isHP ? "your response deadlines, invoices, document requests and your team's tasks" : isTPA ? "fees, documents and deadlines on your disputes, and your team's tasks" : "statutory clocks, offer windows, and task due dates"}</span></div>${taskForm}
         <div class="cal-nav">
           <button class="mini" id="cal-prev">‹ prev</button>
           <b id="cal-month-label"></b>
@@ -630,7 +644,7 @@ const CrmViews = (() => {
             ? `<span class="cal-chip cal-chip-pay">payment due</span><span class="cal-chip cal-chip-docs">documents due</span><span class="cal-chip cal-chip-stat">deadline</span><span class="cal-chip cal-chip-watch">to watch</span><span class="cal-chip cal-chip-task">task</span><span class="cal-chip cal-chip-done cal-done">✓ done</span>`
             : `<span class="cal-chip cal-chip-stat">statutory / offer window</span><span class="cal-chip cal-chip-task">task</span><span class="cal-chip cal-chip-done cal-done">✓ done</span>`}</span></div>
         <div id="cal-grid-box"></div>
-        <h2>Agenda</h2>` + (agenda || `<p class="muted">${isTPA ? "Nothing due on your disputes right now. Fees, document requests, deadlines and your tasks appear here as they arise." : "No upcoming deadlines or tasks."}</p>`);
+        <h2>Agenda</h2>` + (agenda || `<p class="muted">${isHP ? "Nothing due right now. Response deadlines, invoices, document requests and your tasks appear here as they arise." : isTPA ? "Nothing due on your disputes right now. Fees, document requests, deadlines and your tasks appear here as they arise." : "No upcoming deadlines or tasks."}</p>`);
     } catch (e) { return `<h1>Calendar</h1>` + err(e); }
   }
 
@@ -930,6 +944,6 @@ const CrmViews = (() => {
     catch (e) { UI.toast(e.message, { kind: "warn" }); }
   }
 
-  return { pipeline, pipelinePage, pipelineAssigned, pipelineScroll, pipelineJump, accounts, accountsFilter, account360, accountNew, leads, leadsFilter, convert, tasks, tasksFilter, tasksFilterFor, done, search, calendar, calTaskDone, calTaskAdd,
+  return { pipeline, pipelinePage, pipelineAssigned, pipelineScroll, pipelineJump, accounts, accountsFilter, account360, accountNew, leads, leadsFilter, convert, tasks, tasksFilter, tasksFilterFor, done, search, calendar, calTaskDone, calTaskAdd, calGo,
     entity360, entitySearchPage, openEntity360, entityUnlinkFn, entityLinkPicker, entityMergeModal, entityOutreachLead };
 })();

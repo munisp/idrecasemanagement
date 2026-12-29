@@ -10732,6 +10732,9 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
       let saved = ""; try { saved = localStorage.getItem("idre.hpTab") || ""; } catch { /* private window */ }
       hpTab(saved && document.querySelector(`#hp-tabs [data-tab="${saved}"]`) ? saved : "against", true);
       hpOnboardingBox(); respondListBox("hp"); hpFeesBox(); draftCountRefresh("hp-file");
+      // Opened from the calendar on one dispute: show it straight away.
+      let open = ""; try { open = sessionStorage.getItem("idre.hpOpen") || ""; sessionStorage.removeItem("idre.hpOpen"); } catch { /* private window */ }
+      if (open) respondOpen("hp", open);
       feeReturn("hp", () => { hpFeesBox(); hpOnboardingBox(); });
     } catch (e) {
       orgBox.innerHTML = `<div class="card"><h2>Link your health plan organization</h2>

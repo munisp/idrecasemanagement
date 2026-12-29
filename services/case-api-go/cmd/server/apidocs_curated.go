@@ -91,7 +91,7 @@ var (
 	}
 	keyList = map[string]any{"api_keys": []map[string]any{{
 		"id": "0b8e…", "label": "Claims system", "client_id": "api-key-claims-system-3fa91c", "team_role": "STAFF",
-		"limited_to_client": "", "created_by": "Ada Obi", "created_at": "2026-11-04T10:00:00Z", "last_used_at": "2026-11-04T10:05:12Z", "revoked_at": nil,
+		"limited_to_client": "", "created_by": "Megan Carter", "created_at": "2026-11-04T10:00:00Z", "last_used_at": "2026-11-04T10:05:12Z", "revoked_at": nil,
 	}}, "token_url": "https://keycloak-servers.newfire.app/realms/idre/protocol/openid-connect/token"}
 
 	docRequestsAnswer = map[string]any{"open": 1, "requests": []map[string]any{{"id": "9d1…", "case_id": "79f…", "case_number": "FL26-001203", "side": "PROVIDER",
@@ -138,7 +138,7 @@ var apiCurated = func() map[string]apiDoc {
 	m := map[string]apiDoc{
 		// ── TPA: organization ───────────────────────────────────────────
 		"GET /tpa/me": {Summary: "Your TPA", Description: "Your organization and your login's standing in it. A good first call to check a key works.",
-			Response: map[string]any{"tpa": map[string]any{"id": "c1a…", "name": "Sunrise Billing Partners", "contact_name": "Ada Obi", "contact_email": "ada@sunrise.example",
+			Response: map[string]any{"tpa": map[string]any{"id": "c1a…", "name": "Sunrise Billing Partners", "contact_name": "Megan Carter", "contact_email": "megan.carter@sunrise.example",
 				"status": "ACTIVE", "invite_code": nil, "team_role": "STAFF", "client_scope": "", "client_scope_name": ""}}},
 		"GET /tpa/team": {Summary: "Your team", Description: "The people with logins at your TPA (API keys are listed separately)."},
 
@@ -267,6 +267,16 @@ var apiCurated = func() map[string]apiDoc {
 				"other_party_email": docStr("Where the other side's notices go."), "other_party_npi": docStr("The provider's NPI."),
 				"notes": docStr(""), "packet": packetSchema,
 			}, Required: []string{"party_id", "disputed_amount_cents", "other_party_name"}}, Status: "201"},
+		"GET /hp/calendar": {Summary: "Your plan's calendar",
+			Description: "What is due on your plan's disputes: your response deadlines (RESPONSE_DUE), unpaid invoices (INVOICE_DUE, FEE_DUE), " +
+				"documents the office asked for (DOCS_DUE), the recommendation to AHCA to watch (DECISION_DUE) and your plan's tasks (TASK, TASK_DONE for 45 days). " +
+				"`tab` says where in the portal's health plan area each one is handled.",
+			Response: []map[string]any{{"ref": "resp:e57f…", "kind": "RESPONSE_DUE", "label": "Your response is due — FL26-001304", "due": "2027-01-12",
+				"case_id": "e57f…", "case_number": "FL26-001304", "detail": "Add your documents and submit your response in Disputes against us; with no response by this date, a default determination follows", "tab": "against"}}},
+		"POST /hp/tasks": {Summary: "Add a task for your plan", Description: "Shared by everyone at your plan; it shows on GET /hp/calendar.",
+			Body:   &apiBody{Properties: map[string]any{"subject": docStr("Up to 300 characters."), "due_date": docStr("YYYY-MM-DD."), "case_id": docStr("A dispute your plan answers or filed (optional).")}, Required: []string{"subject", "due_date"}},
+			Status: "201", Response: map[string]any{"id": "3c9e…"}},
+		"POST /hp/tasks/{taskId}/done": {Summary: "Mark a task done", Response: map[string]any{"status": "DONE"}},
 		"GET /hp/invoices": {Summary: "Your plan's invoices",
 			Description: "The review invoices billed to your plan, on the disputes you answer or filed, newest first (VOID ones left out). Each open one can be paid with POST /hp/invoices/{invId}/pay.",
 			Response: map[string]any{"invoices": []map[string]any{{"invoice_id": "8a1d…", "invoice_no": "FL26-001304-HP", "kind": "REVIEW_FEE", "amount_cents": 125000,
@@ -299,6 +309,12 @@ var apiCurated = func() map[string]apiDoc {
 		m[k] = v
 	}
 	for k, v := range apiKeyDocs("/hp", "plan") {
+		m[k] = v
+	}
+	for k, v := range webhookDocs("/tpa", "TPA") {
+		m[k] = v
+	}
+	for k, v := range webhookDocs("/hp", "plan") {
 		m[k] = v
 	}
 	return m

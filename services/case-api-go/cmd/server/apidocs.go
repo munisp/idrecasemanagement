@@ -21,6 +21,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -129,6 +130,7 @@ func (s *server) buildAPISpec(r *http.Request, aud apiAudience) map[string]any {
 			continue
 		}
 		op := s.apiOperation(rt, path, rel, inTenant, aud)
+		op["x-codeSamples"] = []map[string]string{{"lang": "Shell", "label": "curl", "source": curlSample(rt.Method, path, op, "https://"+requestHost(r))}}
 		tagSet[op["tags"].([]string)[0]] = true
 		if paths[path] == nil {
 			paths[path] = map[string]any{}
@@ -192,6 +194,9 @@ func (s *server) apiOperation(rt apiRoute, path, rel string, inTenant bool, aud 
 	summary := cur.Summary
 	if summary == "" {
 		summary = sentenceCase(genRouteNotes[rt.Handler])
+	}
+	if aud.area != "" { // partners never see engineering notes: "(tpa_filing.go)", trailing "// ..." comments
+		summary = strings.TrimSpace(goFileRef.ReplaceAllString(strings.SplitN(summary, "//", 2)[0], ""))
 	}
 	if summary == "" || (aud.area == "" && len(summary) > 120) {
 		summary = titleFromPath(rt.Method, rel)
@@ -276,8 +281,12 @@ func pathParamDoc(name string) map[string]any {
 	return p
 }
 
+// goFileRef matches an engineering note's source-file reference, e.g. " (tpa_filing.go)".
+var goFileRef = regexp.MustCompile(`\s*\([^()]*\.go\)`)
+
 func operationID(rt apiRoute) string {
-	if rt.Handler != "" {
+	// A handler made by a function (s.orgPrefill("tpa")) is named "1", "2", …: use the route instead, so ids stay unique.
+	if rt.Handler != "" && !unicode.IsDigit(rune(rt.Handler[0])) {
 		return rt.Handler + "_" + strings.ToLower(rt.Method)
 	}
 	return strings.ToLower(rt.Method) + strings.NewReplacer("/", "_", "{", "", "}", "").Replace(rt.Pattern)
@@ -317,7 +326,7 @@ func apiTag(rel string, inTenant bool, path string) string {
 
 var partnerTags = map[string]string{
 	"me": "Your organization", "team": "Your organization", "audit": "Your organization", "authorized-senders": "Your organization",
-	"invite-code": "Your organization", "api-keys": "API keys", "dashboard": "Disputes", "disputes": "Disputes", "intake": "Disputes",
+	"invite-code": "Your organization", "api-keys": "API keys", "webhooks": "Webhooks", "dashboard": "Disputes", "disputes": "Disputes", "intake": "Disputes",
 	"prefill": "Disputes", "responding": "Disputes against you", "clients": "Clients", "groups": "Clients", "parties": "Parties",
 	"onboarding": "Onboarding packages", "packages": "Onboarding packages", "fees": "Fees and payments", "finance": "Fees and payments",
 	"payment-methods": "Fees and payments", "document-requests": "Document requests", "sent-documents": "Letters and documents",
@@ -334,6 +343,7 @@ var staffTags = map[string]string{
 
 var apiTagDescriptions = map[string]string{
 	"API keys":              "Keys your software uses to call this API. Made and revoked by your organization's admins in the portal or here.",
+	"Webhooks":              "Events about your disputes sent to your own address as they happen, instead of asking for changes. See Webhooks in the introduction.",
 	"Your organization":     "Who you are on idre, your team, and your organization's activity log.",
 	"Clients":               "The providers you file for. A client must have a profile and a payment method before you can file for it.",
 	"Parties":               "The parties your plan files for.",
@@ -349,7 +359,7 @@ var apiTagDescriptions = map[string]string{
 }
 
 func apiTagOrder(set map[string]bool) []string {
-	order := []string{"API keys", "Your organization", "Clients", "Parties", "Onboarding packages", "Disputes", "Disputes against you",
+	order := []string{"API keys", "Webhooks", "Your organization", "Clients", "Parties", "Onboarding packages", "Disputes", "Disputes against you",
 		"Your disputes (read)", "Fees and payments", "Document requests", "Letters and documents", "Tasks", "Notifications", "Large uploads"}
 	var out []string
 	for _, t := range order {
@@ -412,14 +422,14 @@ func apiIntro(aud apiAudience, base, tokenURL string) string {
 	who := "TPA"
 	first := "1. `GET " + base + "/v1/tenants/fl/tpa/me` — check the key works and see your organization.\n" +
 		"2. `GET …/tpa/clients` — the providers you file for, and which are ready to file.\n" +
-		"3. File a dispute: `POST …/tpa/intake`, or many at once with `POST …/tpa/disputes/bulk`.\n" +
+		"3. File a dispute: `POST …/tpa/intake`, or many at once with `POST …/tpa/disputes/bulk`. A single filing carries the filing packet: its required answers and the signed certification (see the endpoint).\n" +
 		"4. Pay its fee: `POST …/tpa/fees/checkout` returns a payment page.\n" +
 		"5. Follow it: `GET …/tpa/dashboard`, `GET …/tpa/disputes/{caseId}/summary`, and answer `GET …/tpa/document-requests`.\n"
 	if aud.area == "/hp/" {
 		area, who = "/hp", "health plan"
 		first = "1. `GET " + base + "/v1/tenants/fl/hp/me` — check the key works and see your plan.\n" +
 			"2. `GET …/hp/responding` — disputes filed against your plan; respond with `POST …/hp/responding/{caseId}/documents` then `…/submit`.\n" +
-			"3. File your own: `POST …/hp/intake`.\n" +
+			"3. File your own: `POST …/hp/intake`. It carries the filing packet: its required answers and the signed certification (see the endpoint).\n" +
 			"4. Answer the office: `GET …/hp/document-requests`.\n"
 	}
 	return "Connect your " + who + "'s own systems to the dispute resolution portal. Everything you can do in the portal's " + who + " area you can do here, " +
@@ -431,7 +441,11 @@ func apiIntro(aud apiAudience, base, tokenURL string) string {
 		"## 2. Get a token\n\n" +
 		"Exchange the key for an access token (valid 5 minutes; get a new one when it expires):\n\n" +
 		"```\ncurl -s " + tokenURL + " \\\n  -d grant_type=client_credentials \\\n  -d client_id=$IDRE_CLIENT_ID \\\n  -d client_secret=$IDRE_CLIENT_SECRET\n```\n\n" +
-		"The answer's `access_token` goes in every call: `Authorization: Bearer <access_token>`.\n\n" +
+		"The answer's `access_token` goes in every call: `Authorization: Bearer <access_token>`. Every endpoint below shows a ready curl command; " +
+		"they read the token from `$TOKEN`, so keep it in one first:\n\n" +
+		"```\nTOKEN=$(curl -s " + tokenURL + " -d grant_type=client_credentials \\\n  -d client_id=$IDRE_CLIENT_ID -d client_secret=$IDRE_CLIENT_SECRET | jq -r .access_token)\n```\n\n" +
+		"Ids in a path are shell variables too (`$CASE_ID`, `$CLIENT_ID`…): set them, or paste the id in their place. " +
+		"To try a call without a terminal: press **Authorize** at the top of this page and enter your key, then press **Try it** under any request, fill in its fields and press **Run**. The answer appears under the request.\n\n" +
 		"## 3. Call the API\n\n" +
 		"Every path starts with `/v1/tenants/{tenant}`, where `{tenant}` is your state program (e.g. `fl`).\n\n" + first + "\n" +
 		"## Environments\n\n" +
@@ -446,5 +460,24 @@ func apiIntro(aud apiAudience, base, tokenURL string) string {
 		"- Each API key may make 120 requests a minute. Every answer says where you stand in `X-RateLimit-Limit`, `X-RateLimit-Remaining` " +
 		"and `X-RateLimit-Reset` (when the minute ends, Unix seconds). Past the limit the answer is `429` with `Retry-After` (seconds): " +
 		"wait that long and send it again. Need more for a bulk job? Ask us to raise it for your key.\n" +
-		"- Endpoints marked `x-documented: false` are listed from the live service and work today, but have no worked example yet.\n"
+		"- Endpoints marked `x-documented: false` are listed from the live service and work today, but have no worked example yet.\n\n" +
+		"## Webhooks\n\n" +
+		"Instead of asking for changes, give us an address and we send each event about your disputes there as it happens. " +
+		"Add one with `POST …" + area + "/webhooks` (or in the portal: **API keys and webhooks**). Each event is a `POST` of JSON:\n\n" +
+		"```\n{\"id\": \"evt_9c2e…\", \"type\": \"documents.requested\", \"created_at\": \"2026-12-29T15:02:10Z\", \"tenant\": \"fl\",\n" +
+		" \"data\": {\"case_id\": \"e57f…\", \"case_number\": \"FL26-001304\"" + map[string]string{"/tpa": ", \"client_id\": \"5e2…\"", "/hp": ""}[area] + "}}\n```\n\n" +
+		"Events carry ids only, never patient details: read the rest with the API (`GET …/cases/{caseId}`, `GET …" + area + "/document-requests`…). " +
+		"`GET …" + area + "/webhooks` lists every event type; subscribe to some, to families like `dispute.*`, or to all.\n\n" +
+		"**Answer `2xx` within 15 seconds** (do the work afterwards). Anything else is tried again after 1 min, 5 min, 30 min, 2 h, 12 h and 24 h. " +
+		"A webhook failing for 3 days with nothing delivered is turned off and you're told in the portal; turn it back on with `PATCH` once fixed. " +
+		"An event can arrive twice or out of order: use `id` to ignore repeats and `created_at` to order them.\n\n" +
+		"**Check each event came from us.** Every request has `X-Idre-Event` (the type), `X-Idre-Delivery` (this delivery's id) and " +
+		"`X-Idre-Signature: t=<unix seconds>,v1=<hex>`, where `v1` is the HMAC-SHA256 of `<t>.<raw body>` with your webhook's secret. " +
+		"Compare in constant time and refuse a `t` more than 5 minutes old:\n\n" +
+		"```\nimport hashlib, hmac, time\n\ndef from_idre(secret: str, header: str, body: bytes) -> bool:\n" +
+		"    parts = dict(p.split(\"=\", 1) for p in header.split(\",\"))\n" +
+		"    if abs(time.time() - int(parts[\"t\"])) > 300:\n        return False\n" +
+		"    want = hmac.new(secret.encode(), f\"{parts['t']}.\".encode() + body, hashlib.sha256).hexdigest()\n" +
+		"    return hmac.compare_digest(want, parts[\"v1\"])\n```\n\n" +
+		"Use the raw body as received, before any JSON parsing. `POST …" + area + "/webhooks/{webhookId}/test` sends `webhook.test` so you can check your receiver.\n"
 }

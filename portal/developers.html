@@ -16,13 +16,45 @@
     nav button { font: inherit; border: 1px solid var(--line); background: #fff; color: var(--ink); padding: 7px 14px; border-radius: 6px; cursor: pointer; }
     nav button[aria-selected="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
     nav button:focus-visible, header a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-    header .links { margin-left: auto; display: flex; gap: 16px; font-size: 14px; }
+    header .links { margin-left: auto; display: flex; align-items: center; gap: 16px; font-size: 14px; }
     header a { color: var(--accent); }
     #status { padding: 24px 20px; color: var(--muted); }
     #sdk { margin: 16px 20px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: 14px; line-height: 1.5; }
     #sdk h2 { margin: 0 0 6px; font-size: 16px; }
     #sdk pre { margin: 8px 0 0; padding: 10px 12px; overflow-x: auto; background: #fff; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; }
     #sdk a { color: var(--accent); }
+    #auth-btn { font: inherit; font-size: 14px; padding: 6px 12px; border-radius: 6px; border: 1px solid #067647; background: #fff; color: #067647; cursor: pointer; }
+    #auth-btn.on { background: #067647; color: #fff; }
+    #auth-dialog { width: min(560px, calc(100vw - 24px)); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; font-size: 14px; line-height: 1.5; color: var(--ink); }
+    #auth-dialog::backdrop { background: rgba(20, 33, 61, .45); }
+    #auth-dialog .dlg-head { display: flex; justify-content: space-between; align-items: center; }
+    #auth-dialog h2 { margin: 0; font-size: 18px; }
+    #auth-dialog label { display: block; margin: 0 0 10px; font-weight: 600; }
+    #auth-dialog input { display: block; width: 100%; margin-top: 3px; font: inherit; font-weight: 400; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
+    #auth-dialog .row { display: flex; gap: 8px; margin: 0 0 12px; }
+    #auth-dialog .note { color: var(--muted); margin: 8px 0; }
+    #try-token-url { overflow-wrap: anywhere; }
+    #try-env:not(:empty) { margin: 10px 0 0; padding: 8px 10px; border-left: 4px solid #b42318; background: #fef3f2; }
+    #auth-dialog button, .tr-panel button, .tr-open { font: inherit; font-size: 14px; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--ink); background: var(--ink); color: #fff; cursor: pointer; min-height: 36px; }
+    #auth-dialog button.plain, .tr-panel button.tr-plain { background: #fff; color: var(--ink); }
+    .tr-bar { margin: 4px 0 14px; }
+    .tr-open { background: #fff !important; color: var(--ink) !important; }
+    .tr-open[aria-expanded="true"] { background: var(--ink) !important; color: #fff !important; }
+    .tr-panel { margin: 0 0 22px; padding: 14px 16px; border: 1px solid var(--line); border-left: 4px solid #067647; border-radius: 6px; background: #fbfcfd; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 14px; }
+    .tr-panel h4 { margin: 10px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+    .tr-panel h4:first-child { margin-top: 0; }
+    .tr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px 12px; }
+    .tr-panel label { display: block; font-weight: 600; min-width: 0; }
+    .tr-panel input, .tr-panel select, .tr-panel textarea { display: block; width: 100%; max-width: 100%; margin-top: 3px; font: inherit; font-weight: 400; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+    .tr-panel textarea, .tr-panel pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+    .tr-panel pre { margin: 0; padding: 10px 12px; background: #fff; border: 1px solid var(--line); border-radius: 6px; white-space: pre-wrap; word-break: break-word; max-height: 420px; overflow: auto; }
+    .tr-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 0; }
+    .tr-note { color: #b42318; }
+    .tr-muted { color: var(--muted); font-weight: 400; text-transform: none; letter-spacing: 0; }
+    .tr-req { color: #b42318; font-weight: 400; font-size: 12px; }
+    .tr-st { font-size: 14px; } .tr-st.ok { color: #067647; } .tr-st.bad { color: #b42318; }
+    .tr-hdrs { margin-top: 6px; } .tr-hdrs summary { cursor: pointer; color: var(--muted); }
+    #auth-btn:focus-visible, #auth-dialog :focus-visible, .tr-panel :focus-visible, .tr-open:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
   </style>
 </head>
 <body>
@@ -32,7 +64,7 @@
       <button role="tab" id="tab-tpa" aria-selected="true" data-doc="tpa">TPAs</button>
       <button role="tab" id="tab-health-plan" aria-selected="false" data-doc="health-plan">Health plans</button>
     </nav>
-    <div class="links"><a href="/app.html">Sign in to the portal</a><a href="#sdk" id="sdk-link">Python SDK</a><a href="/api/public/docs/tpa.json" id="raw">OpenAPI file</a></div>
+    <div class="links"><a href="/app.html">Sign in to the portal</a><button type="button" id="auth-btn">Authorize</button><a href="#sdk" id="sdk-link">Python SDK</a><a href="/api/public/docs/tpa.json" id="raw">OpenAPI file</a></div>
   </header>
   <section id="sdk" aria-labelledby="sdk-title">
     <h2 id="sdk-title">Python SDK for TPAs</h2>
@@ -49,9 +81,22 @@ from idre_tpa import IdreClient, Claim
 idre = IdreClient(client_id="api-key-…", client_secret="…", environment="<span class="env">test</span>")
 print(idre.me()["tpa"]["name"])</pre>
   </section>
+  <dialog id="auth-dialog" aria-labelledby="auth-title">
+    <form id="try-key" autocomplete="off">
+      <div class="dlg-head"><h2 id="auth-title">Authorize</h2><button type="button" class="plain" id="auth-close" aria-label="Close">Close</button></div>
+      <p id="try-env" role="note"></p>
+      <p class="note">Enter your API key to run requests from this page with <b>Try it</b>. The secret goes straight to the sign-in service (<span id="try-token-url"></span>) and is not kept.</p>
+      <label>Client id<input id="try-client-id" placeholder="api-key-…" spellcheck="false" /></label>
+      <label>Client secret<input id="try-client-secret" type="password" spellcheck="false" /></label>
+      <div class="row"><button type="submit">Get token</button><button type="button" class="plain" id="try-forget">Forget token</button></div>
+      <label>Or paste a token<input id="try-token" spellcheck="false" placeholder="eyJ…" /></label>
+      <p id="try-token-state" class="note" role="status">Not authorized yet.</p>
+    </form>
+  </dialog>
   <p id="status" role="status">Loading the reference…</p>
   <div id="redoc"></div>
   <script src="/js/vendor/redoc-2.1.5.standalone.js"></script>
+  <script src="/js/apiconsole.js"></script>
   <script>
     (function () {
       var tabs = document.querySelectorAll('nav button');
@@ -64,6 +109,7 @@ print(idre.me()["tpa"]["name"])</pre>
         // The SDK covers the TPA API; health plans see the reference only.
         document.getElementById('sdk').hidden = doc !== 'tpa';
         document.getElementById('sdk-link').hidden = doc !== 'tpa';
+        IdreTry.load(doc);
         var url = '/api/public/docs/' + doc + '.json';
         raw.href = url;
         status.hidden = false;
@@ -78,6 +124,7 @@ print(idre.me()["tpa"]["name"])</pre>
           status.hidden = true;
         });
       }
+      IdreTry.init();
       tabs.forEach(function (b) { b.addEventListener('click', function () { show(b.dataset.doc); }); });
       fetch('/api/public/brand').then(function (r) { return r.ok ? r.json() : null; }).then(function (b) {
         var name = b && (b.brand_name || b.name);

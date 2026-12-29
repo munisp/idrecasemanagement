@@ -20,7 +20,7 @@ from pathlib import Path
 from flask import Flask, abort, flash, redirect, render_template, request, url_for
 from jinja2 import DictLoader
 
-from idre_tpa import DOCUMENT_SLOTS, Claim, IdreClient, IdreError
+from idre_tpa import DOCUMENT_SLOTS, Claim, IdreClient, IdreError, filing_details
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SAMPLE_APP_SECRET") or secrets.token_hex(32)  # signs flash messages only
@@ -102,10 +102,20 @@ def file_dispute():
     f = request.form
     try:
         claim = Claim(claim_number=f["claim_number"].strip(), date_of_service=f["date_of_service"],
+                      date_of_final_determination=f["final_determination"],
                       billed_cents=cents(f["billed"]), paid_cents=cents(f["paid"]), disputed_cents=cents(f["disputed"]),
                       type_of_service=f.get("type_of_service") or None)
     except ValueError as error:
         flash(f"Check the amounts: {error}", "error")
+        return redirect(url_for("file_form"))
+    signature = request.files.get("signature")
+    try:
+        details = filing_details(provider_type=f["provider_type"], health_plan=f["plan_name"].strip(), plan_type=f["plan_type"],
+                                 type_of_service=f["service_kind"], claims_submitted=1,
+                                 certified_by_name=f["certified_by_name"].strip(), certified_by_title=f["certified_by_title"].strip(),
+                                 signature=signature.read() if signature and signature.filename else b"")
+    except ValueError as error:
+        flash(f"Check the signature: {error}", "error")
         return redirect(url_for("file_form"))
     client_id = f["client_id"]
     merged = request.files.get("merged")
@@ -128,7 +138,7 @@ def file_dispute():
         notes = IdreClient.notes_for_reviewer(state)
     filed = idre.file_dispute(client_id, f["plan_name"].strip(), [claim], package_id=package_id,
                               other_party_email=f["plan_email"].strip(), in_network=f.get("in_network", ""),
-                              notes=f.get("notes", "").strip())
+                              notes=f.get("notes", "").strip(), details=details)
     flash(f"Filed {filed['case_number']}.", "ok")
     said = {"NEEDS_REVIEW": "will be checked by the reviewer", "REJECTED": "didn't pass the automatic check",
             "MISSING": "wasn't attached"}
@@ -278,6 +288,7 @@ IDRE_ENVIRONMENT=test), then restart the app.</p>{% endblock %}""",
 </div></div>
 <div class="card"><h2 style="margin-top:0">Claim</h2><div class="grid">
   <label>Claim number<input name="claim_number" required></label><label>Date of service<input name="date_of_service" type="date" required></label>
+  <label>Date of final determination<input name="final_determination" type="date" required><small>Or the date of denial</small></label>
   <label>Type of service<input name="type_of_service" placeholder="Imaging"></label>
   <label>Billed ($)<input name="billed" required inputmode="decimal" placeholder="3000.00"></label>
   <label>Paid ($)<input name="paid" required inputmode="decimal" placeholder="1750.00"></label>
@@ -286,6 +297,15 @@ IDRE_ENVIRONMENT=test), then restart the app.</p>{% endblock %}""",
 <div class="card"><h2 style="margin-top:0">Documents <span class="muted">(each is read automatically; a minute or two)</span></h2><div class="grid">
   {% for slot, label in slots.items() %}<label>{{ label }}<input type="file" name="{{ slot }}" accept=".pdf,image/*"></label>{% endfor %}
 </div><p class="muted">Or all six in one PDF, split for you:</p><label>Merged PDF<input type="file" name="merged" accept=".pdf"></label></div>
+<div class="card"><h2 style="margin-top:0">Filing packet</h2><div class="grid">
+  <label>Provider type<select name="provider_type">{% for o in ["Physician/Medical Group", "Hospital", "Other Inpatient Facility", "DME/Medical Supplier", "Chiropractor", "Podiatrist", "Physical/Occupational/Speech Therapy", "Rural Hospital", "Laboratory/Imaging", "Dentist", "Home Health Agency", "Transportation", "Pharmacy"] %}<option>{{ o }}</option>{% endfor %}</select></label>
+  <label>Health plan type<select name="plan_type">{% for o in ["Commercial HMO", "Medicaid HMO", "Prepaid Health Plan", "Exclusive Provider Organization (EPO)", "Major Medical Expense Health Insurance Policy (PPO)", "Medicaid"] %}<option>{{ o }}</option>{% endfor %}</select></label>
+  <label>Type of service<select name="service_kind">{% for o in ["Professional", "Hospital Inpatient", "Hospital Outpatient"] %}<option>{{ o }}</option>{% endfor %}</select></label>
+</div><p class="muted">Filing says the packet includes the claim forms, denials/EOBs, Florida license and final determination letter.</p>
+<h2>Certification</h2><div class="grid">
+  <label>Your name<input name="certified_by_name" required></label><label>Your title<input name="certified_by_title" required></label>
+  <label>Your signature (PNG)<input type="file" name="signature" accept="image/png" required></label>
+</div><label><input type="checkbox" required> I certify the information in this filing is true and complete.</label></div>
 <label class="card">Notes for the reviewer <span class="muted">(optional)</span><textarea name="notes" rows="3"></textarea></label>
 <p><button>File dispute</button> <span class="busy muted">Uploading and reading the documents…</span></p>
 </form>{% endif %}

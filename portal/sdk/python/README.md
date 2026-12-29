@@ -43,7 +43,7 @@ idre = IdreClient.from_env()
 ## 3. File a dispute
 
 ```python
-from idre_tpa import Claim, DOCUMENT_SLOTS
+from idre_tpa import Claim, DOCUMENT_SLOTS, filing_details
 
 # The provider you file for (once per provider).
 client_id = idre.add_client("Coral Gables Imaging", contact_email="billing@coralimaging.example")["client_id"]
@@ -56,11 +56,17 @@ for slot in DOCUMENT_SLOTS:          # EOB, ITEMIZED_BILL, PROOF_OF_COVERAGE, OP
     idre.upload_document(package_id, slot, f"docs/{slot}.pdf")   # OFFER_SUBSTANTIATION, IDRE_ATTESTATION
 documents = idre.wait_for_package(package_id)   # each file is read automatically: a minute or two
 
+# The filing packet's answers, as on the portal's filing form, and the signed certification.
+details = filing_details(
+    provider_type="Physician/Medical Group", health_plan="Gulf Health Plan", plan_type="Commercial HMO",
+    type_of_service="Professional", claims_submitted=1,
+    certified_by_name="Megan Carter", certified_by_title="Billing manager", signature="signature.png",
+)
 filed = idre.file_dispute(
     client_id, "Gulf Health Plan",
-    [Claim(claim_number="4471", date_of_service="2026-08-02",
+    [Claim(claim_number="4471", date_of_service="2026-08-02", date_of_final_determination="2026-10-01",
            billed_cents=300_000, paid_cents=175_000, disputed_cents=125_000)],
-    package_id=package_id, other_party_email="disputes@gulfhealth.example", in_network="no",
+    package_id=package_id, other_party_email="disputes@gulfhealth.example", in_network="no", details=details,
 )
 print(filed["case_number"], filed["status"])     # e.g. FL26-001203 AWAITING_PAYMENT
 ```
@@ -68,6 +74,11 @@ print(filed["case_number"], filed["status"])     # e.g. FL26-001203 AWAITING_PAY
 Each document gets a verdict: `ACCEPTED`, `NEEDS_REVIEW` or `REJECTED`. A verdict is a note for the reviewer and
 never blocks a filing. `IdreClient.notes_for_reviewer(documents)` lists the slots that weren't accepted, so you can
 send a better copy before filing if you like.
+
+Every filing carries the filing packet: each claim needs its `date_of_final_determination` (or `date_of_denial`),
+and `details` holds the packet form's required answers and the certification, signed with a PNG of the signer's
+signature. `filing_details(...)` builds `details`. A filing without them is refused with HTTP 400 "the filing packet
+is not complete", and `error.body["problems"]` lists what is missing.
 
 A complete script is in [`example_file_dispute.py`](example_file_dispute.py).
 
@@ -114,6 +125,38 @@ for request in idre.document_requests()["requests"]:
         idre.add_request_file(request["id"], "itemized-bill.pdf")
         idre.submit_request(request["id"], note="Itemized bill attached.")
 ```
+
+## 7. Hear about changes as they happen (webhooks)
+
+Give us an https address and we POST each event about your disputes there: a status change, a document request,
+an invoice, a letter. Events carry ids only; read the rest with the calls above.
+
+```python
+hook = idre.add_webhook("https://example.com/idre/events", events=["dispute.*", "documents.requested", "invoice.issued"])
+WEBHOOK_SECRET = hook["secret"]          # shown once: keep it with your other secrets
+print(idre.test_webhook(hook["webhook"]["id"]))   # {"delivered": True, "status": 200, ...}
+```
+
+In your receiver, check the signature on the raw body before trusting it, answer 2xx quickly, and use the event's
+`id` to ignore a repeat (an event can arrive twice):
+
+```python
+from flask import Flask, abort, request
+from idre_tpa import verify_webhook
+
+app = Flask(__name__)
+
+@app.post("/idre/events")
+def idre_events():
+    if not verify_webhook(WEBHOOK_SECRET, request.headers.get("X-Idre-Signature", ""), request.get_data()):
+        abort(400)
+    event = request.get_json()           # {"id", "type", "created_at", "tenant", "data": {"case_id", "case_number", ...}}
+    queue_for_later(event)               # your own code; do slow work after answering
+    return "", 204
+```
+
+A failed delivery is tried again after 1 min, 5 min, 30 min, 2 h, 12 h and 24 h; `idre.webhook_deliveries(id)` shows
+what was sent and what your address answered. The event types are in `idre.webhooks()["events"]`.
 
 ## Errors
 
