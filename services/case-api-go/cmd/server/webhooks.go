@@ -652,6 +652,7 @@ func (s *server) webhookWatchTenant(ctx context.Context, tenant string) {
 }
 
 // webhookSeedWatch: what the organization's disputes look like now, so the next change is seen as one.
+// Rows left from an earlier webhook are refreshed: nothing watched them while no webhook was on.
 func (s *server) webhookSeedWatch(ctx context.Context, tenant, org string) {
 	kind, id, _ := strings.Cut(org, ":")
 	where := `EXISTS (SELECT 1 FROM public.case_origin o WHERE o.tenant=$1 AND o.case_id=c.id::text AND o.tpa_id::text=$2)`
@@ -662,7 +663,7 @@ func (s *server) webhookSeedWatch(ctx context.Context, tenant, org string) {
 	_, _ = s.db.Exec(ctx, fmt.Sprintf(`
 		INSERT INTO public.webhook_watch (tenant, case_id, status, stage)
 		SELECT $1, c.id::text, coalesce(c.status::text,''), coalesce(c.agency_status,'') FROM tenant_%s.cases c WHERE `+where+`
-		ON CONFLICT (tenant, case_id) DO NOTHING`, sanitizeTenant(tenant)), tenant, id)
+		ON CONFLICT (tenant, case_id) DO UPDATE SET status=EXCLUDED.status, stage=EXCLUDED.stage, seen_at=now()`, sanitizeTenant(tenant)), tenant, id)
 	for _, name := range []string{"cases", "invoices", "letters"} {
 		s.webhookCursor(ctx, tenant, name)
 	}
