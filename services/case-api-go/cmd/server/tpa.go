@@ -60,27 +60,44 @@ type tpaOrg struct {
 	// GroupScope: the provider group the login is limited to ("" = not limited to a group): every client in it.
 	GroupScope     string `json:"group_scope"`
 	GroupScopeName string `json:"group_scope_name"`
+	// ClientScopes: the clients the login is limited to when there are several (two or more), with their names in
+	// the same order; empty otherwise.
+	ClientScopes     []string `json:"client_scopes"`
+	ClientScopeNames []string `json:"client_scope_names"`
 }
 
+// severalClients: the login covers a chosen list of clients.
+func (o *tpaOrg) severalClients() bool { return len(o.ClientScopes) > 0 }
+
 // Scope is the login's scope key (tpa_client_scope.go): "" the whole TPA, its client, or its provider group.
-func (o *tpaOrg) Scope() string { return scopeKey(o.ClientScope, o.GroupScope) }
+func (o *tpaOrg) Scope() string { return scopeKey(o.ClientScope, o.GroupScope, o.ClientScopes) }
 
 // tpaForPrincipal resolves the caller's TPA org (linked via tpa_users).
 func (s *server) tpaForPrincipal(r *http.Request, tenant string) (*tpaOrg, error) {
 	p := r.Context().Value(ctxPrincipal{}).(principal)
 	var o tpaOrg
+	var several string
 	err := s.db.QueryRow(r.Context(), `
 		SELECT t.id, t.name, t.contact_name, t.contact_email, t.status, t.claim_code,
 		       u.team_role, coalesce(u.client_id::text,''), coalesce(cl.party_name,''),
-		       coalesce(u.group_id::text,''), coalesce(gr.name,'')
+		       coalesce(u.group_id::text,''), coalesce(gr.name,''),
+		       coalesce((SELECT json_agg(json_build_array(c.id::text, c.party_name) ORDER BY lower(c.party_name))
+		                 FROM public.tpa_clients c WHERE c.id = ANY(u.client_ids))::text, '[]')
 		FROM public.tpa_users u JOIN public.tpas t ON t.id = u.tpa_id
 		LEFT JOIN public.tpa_clients cl ON cl.id = u.client_id
 		LEFT JOIN public.tpa_provider_groups gr ON gr.id = u.group_id
 		WHERE u.tenant=$1 AND u.user_sub=$2`, tenant, p.Subject).
 		Scan(&o.ID, &o.Name, &o.ContactName, &o.ContactEmail, &o.Status, &o.InviteCode, &o.TeamRole, &o.ClientScope, &o.ClientScopeName,
-			&o.GroupScope, &o.GroupScopeName)
+			&o.GroupScope, &o.GroupScopeName, &several)
 	if err != nil {
 		return nil, fmt.Errorf("no TPA organization linked to your account — claim one with your claim code")
+	}
+	var pairs [][2]string
+	if json.Unmarshal([]byte(several), &pairs) != nil {
+		return nil, fmt.Errorf("your access could not be read — try again")
+	}
+	for _, p := range pairs {
+		o.ClientScopes, o.ClientScopeNames = append(o.ClientScopes, p[0]), append(o.ClientScopeNames, p[1])
 	}
 	if o.Status != "ACTIVE" {
 		return nil, fmt.Errorf("TPA organization is %s", o.Status)
@@ -414,8 +431,8 @@ func (s *server) tpaAddClient(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"party_name required"}`, http.StatusBadRequest)
 		return
 	}
-	if org.ClientScope != "" {
-		http.Error(w, `{"error":"forbidden: a client's login cannot add clients"}`, http.StatusForbidden)
+	if org.ClientScope != "" || org.severalClients() {
+		http.Error(w, `{"error":"forbidden: a login limited to chosen clients cannot add clients"}`, http.StatusForbidden)
 		return
 	}
 	if org.GroupScope != "" { // a group's login adds clients to its own group, whatever the request says

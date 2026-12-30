@@ -3,9 +3,10 @@
 // Employees: each login linked to a TPA (public.tpa_users) is one of its staff. A TPA admin adds an employee by
 // name and email: the platform creates the login (role TPA, in the program's tenant group), links it to the TPA and
 // emails the sign-in details to that address only. ADMIN manages the team; STAFF does everything else on the TPA page;
-// FINANCE handles payments only. A login may also be limited to one client, or to one provider group, which is every
-// client in that group (tpa_client_scope.go). A client's admin manages only that client's logins, and everyone it adds
-// is limited to that client. A group's admin manages the logins of the group and of its clients, and everyone it adds
+// FINANCE handles payments only. A login may also be limited to one client, to several chosen clients, or to one
+// provider group, which is every client in that group (tpa_client_scope.go). A client's admin manages only that
+// client's logins, and everyone it adds is limited to that client. An admin limited to several clients manages the
+// logins inside those clients, and everyone it adds is limited to some of them. A group's admin manages the logins of the group and of its clients, and everyone it adds
 // is limited to the group or to one of its clients.
 // Removing an employee unlinks the login and disables it (the account stays for the audit trail).
 //
@@ -68,7 +69,9 @@ func (s *server) tpaTeamList(w http.ResponseWriter, r *http.Request) {
 		SELECT u.user_sub, u.team_role, coalesce(u.full_name,'') AS full_name, coalesce(u.email,'') AS email,
 		       coalesce(u.username,'') AS username, u.linked_at, (u.user_sub = $3) AS is_me,
 		       coalesce(u.client_id::text,'') AS client_id, coalesce(cl.party_name,'') AS client_name,
-		       coalesce(u.group_id::text,'') AS group_id, coalesce(gr.name,'') AS group_name
+		       coalesce(u.group_id::text,'') AS group_id, coalesce(gr.name,'') AS group_name,
+		       coalesce((SELECT json_agg(json_build_object('id', c.id::text, 'name', c.party_name) ORDER BY lower(c.party_name))
+		                 FROM public.tpa_clients c WHERE c.id = ANY(u.client_ids)), '[]'::json) AS clients
 		FROM public.tpa_users u LEFT JOIN public.tpa_clients cl ON cl.id=u.client_id
 		LEFT JOIN public.tpa_provider_groups gr ON gr.id=u.group_id
 		WHERE u.tenant=$1 AND u.tpa_id=$2 AND `+teamInScopeSQL("u", "$4")+`
@@ -136,8 +139,9 @@ func (s *server) tpaTeamAdd(w http.ResponseWriter, r *http.Request) {
 		FullName string `json:"full_name"`
 		Email    string `json:"email"`
 		TeamRole string `json:"team_role"`
-		ClientID string `json:"client_id"` // limit the login to this client; "" = the whole TPA
-		GroupID  string `json:"group_id"`  // or to this provider group: every client in it
+		ClientID  string   `json:"client_id"`  // limit the login to this client; "" = the whole TPA
+		ClientIDs []string `json:"client_ids"` // or to these clients (one or more)
+		GroupID   string   `json:"group_id"`   // or to this provider group: every client in it
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<14)).Decode(&in); err != nil {
 		http.Error(w, `{"error":"bad json"}`, http.StatusBadRequest)
@@ -159,11 +163,13 @@ func (s *server) tpaTeamAdd(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"team_role must be ADMIN, STAFF or FINANCE"}`, http.StatusBadRequest)
 		return
 	}
-	in.ClientID, in.GroupID = strings.TrimSpace(in.ClientID), strings.TrimSpace(in.GroupID)
-	if msg := s.tpaTeamAccess(r, tenant, org, &in.ClientID, &in.GroupID); msg != "" {
+	in.GroupID = strings.TrimSpace(in.GroupID)
+	clients := append([]string{in.ClientID}, in.ClientIDs...)
+	if msg := s.tpaTeamAccess(r, tenant, org, &clients, &in.GroupID); msg != "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
 		return
 	}
+	oneClient, severalClients := splitAccess(clients)
 	tok, err := s.kcAdminToken(r.Context())
 	if err != nil {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "the sign-in service could not be reached — try again"})
@@ -202,8 +208,9 @@ func (s *server) tpaTeamAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	p := r.Context().Value(ctxPrincipal{}).(principal)
 	if _, err := s.db.Exec(r.Context(), `
-		INSERT INTO public.tpa_users (tenant, user_sub, tpa_id, team_role, full_name, email, username, added_by, client_id, group_id)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,nullif($9,'')::uuid,nullif($10,'')::uuid)`, tenant, userID, org.ID, role, in.FullName, in.Email, username, displayName(p), in.ClientID, in.GroupID); err != nil {
+		INSERT INTO public.tpa_users (tenant, user_sub, tpa_id, team_role, full_name, email, username, added_by, client_id, group_id, client_ids)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,nullif($9,'')::uuid,nullif($10,'')::uuid,$11::uuid[])`, tenant, userID, org.ID, role, in.FullName, in.Email, username, displayName(p),
+		oneClient, in.GroupID, severalClients); err != nil {
 		_ = s.kcDeleteUser(r.Context(), tok, userID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "the employee could not be added — try again"})
 		return
@@ -220,8 +227,8 @@ func (s *server) tpaTeamAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	s.logCorrespondence(r, tenant, "", "OUT", "tpa_staff_welcome", subject, tpaWelcomeLogNote, []string{in.Email}, nil, displayName(p))
 	s.logAudit(r.Context(), tenant, "", "TPA_EMPLOYEE_ADDED", map[string]any{"tpa_id": org.ID, "user_id": userID,
-		"username": username, "email": in.Email, "team_role": role, "client_id": in.ClientID, "group_id": in.GroupID, "by": p.Subject})
-	writeJSON(w, http.StatusCreated, map[string]any{"user_sub": userID, "username": username, "team_role": role, "client_id": in.ClientID, "group_id": in.GroupID,
+		"username": username, "email": in.Email, "team_role": role, "client_id": oneClient, "group_id": in.GroupID, "client_ids": severalClients, "by": p.Subject})
+	writeJSON(w, http.StatusCreated, map[string]any{"user_sub": userID, "username": username, "team_role": role, "client_id": oneClient, "group_id": in.GroupID, "client_ids": severalClients,
 		"note": "sign-in details were emailed to " + in.Email})
 }
 
@@ -240,38 +247,82 @@ func (s *server) kcEmailTaken(r *http.Request, tok, email string) bool {
 var tpaTeamRoles = map[string]bool{"ADMIN": true, "STAFF": true, "FINANCE": true}
 
 // teamInScopeSQL: the login row alias u is inside the scope key held by p: a client key holds that client's logins;
-// a group key holds the group's own logins and those of its clients; "" holds all.
+// a group key holds the group's own logins and those of its clients; a client-list key holds the logins of its
+// clients; a login limited to several clients is held only if every one of them is inside; "" holds all.
 func teamInScopeSQL(u, p string) string {
 	return "(" + p + "::text='' OR (" + u + ".client_id IS NOT NULL AND " + tpaScopeSQL(u+".client_id", p) + ") OR (" + u +
-		".group_id IS NOT NULL AND '" + groupScopePrefix + "'||" + u + ".group_id::text=" + p + "))"
+		".group_id IS NOT NULL AND '" + groupScopePrefix + "'||" + u + ".group_id::text=" + p + ") OR (cardinality(" + u +
+		".client_ids) > 0 AND NOT EXISTS (SELECT 1 FROM unnest(" + u + ".client_ids) AS sx(id) WHERE NOT " + tpaScopeSQL("sx.id", p) + ")))"
 }
 
-// tpaTeamAccess settles what a login being added or changed will cover, for the admin doing it: at most one of client
-// and group; a client's admin can only give its own client; a group's admin its own group (the default) or one of the
-// group's clients; the TPA's own admins any client or group of the TPA, or "" for all. "" = fine, else the message.
-func (s *server) tpaTeamAccess(r *http.Request, tenant string, org *tpaOrg, clientID, groupID *string) string {
-	if *clientID != "" && *groupID != "" {
-		return "choose a client or a provider group, not both"
+// splitAccess stores a settled client list: one client goes in client_id, two or more in client_ids (nil = none).
+func splitAccess(clients []string) (string, []string) {
+	switch len(clients) {
+	case 0:
+		return "", nil
+	case 1:
+		return clients[0], nil
+	}
+	return "", clients
+}
+
+// tpaTeamAccess settles what a login being added or changed will cover, for the admin doing it: a provider group or a
+// list of clients (empty, trimmed and repeated ids dropped), not both; a client's admin can only give its own client; a
+// group's admin its own group (the default) or some of the group's clients; an admin limited to several clients some
+// of those (all of them by default); the TPA's own admins any clients or group of the TPA, or nothing for all.
+// "" = fine, else the message.
+func (s *server) tpaTeamAccess(r *http.Request, tenant string, org *tpaOrg, clients *[]string, groupID *string) string {
+	seen, list := map[string]bool{}, []string{}
+	for _, c := range *clients {
+		if c = strings.TrimSpace(c); c != "" && !seen[c] {
+			seen[c] = true
+			list = append(list, c)
+		}
+	}
+	*clients = list
+	if len(list) > 0 && *groupID != "" {
+		return "choose clients or a provider group, not both"
+	}
+	if len(list) > 200 {
+		return "choose at most 200 clients — or give the whole organization"
+	}
+	inScope := func(why string) string {
+		for _, c := range list {
+			if !s.clientInScope(r.Context(), tenant, org.Scope(), c) {
+				return why
+			}
+		}
+		return ""
 	}
 	switch {
 	case org.ClientScope != "":
-		*clientID, *groupID = org.ClientScope, ""
+		*clients, *groupID = []string{org.ClientScope}, ""
+	case org.severalClients():
+		if *groupID != "" {
+			return "you can only give people some of your own clients"
+		}
+		if len(list) == 0 {
+			*clients = append([]string{}, org.ClientScopes...)
+			return ""
+		}
+		return inScope("you can only give people some of your own clients")
 	case org.GroupScope != "":
 		if *groupID != "" && *groupID != org.GroupScope {
 			return "you can only add people to your own provider group or its clients"
 		}
-		if *clientID != "" {
-			if !s.clientInScope(r.Context(), tenant, org.Scope(), *clientID) {
-				return "that client is not in your provider group"
-			}
+		if len(list) > 0 {
 			*groupID = ""
-		} else {
-			*groupID = org.GroupScope
+			return inScope("that client is not in your provider group")
 		}
-	case *clientID != "" && !s.tpaHasClient(r, tenant, org.ID, *clientID):
-		return "that client is not one of your organization's"
+		*groupID = org.GroupScope
 	case *groupID != "" && !s.tpaHasGroup(r, tenant, org.ID, *groupID):
 		return "that provider group is not one of your organization's"
+	default:
+		for _, c := range list {
+			if !s.tpaHasClient(r, tenant, org.ID, c) {
+				return "that client is not one of your organization's"
+			}
+		}
 	}
 	return ""
 }
@@ -311,9 +362,10 @@ func (s *server) tpaTeamSetRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		TeamRole string  `json:"team_role"`
-		ClientID *string `json:"client_id"`
-		GroupID  *string `json:"group_id"`
+		TeamRole  string    `json:"team_role"`
+		ClientID  *string   `json:"client_id"`
+		ClientIDs *[]string `json:"client_ids"`
+		GroupID   *string   `json:"group_id"`
 	}
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&in)
 	role := strings.ToUpper(strings.TrimSpace(in.TeamRole))
@@ -321,46 +373,53 @@ func (s *server) tpaTeamSetRole(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"team_role must be ADMIN, STAFF or FINANCE"}`, http.StatusBadRequest)
 		return
 	}
-	setAccess := in.ClientID != nil || in.GroupID != nil
+	setAccess := in.ClientID != nil || in.ClientIDs != nil || in.GroupID != nil
 	newClient, newGroup := "", ""
+	var newClients []string
 	if setAccess {
 		if org.ClientScope != "" {
 			http.Error(w, `{"error":"forbidden: a client's admin cannot move a login to another client"}`, http.StatusForbidden)
 			return
 		}
+		var list []string
 		if in.ClientID != nil {
-			newClient = strings.TrimSpace(*in.ClientID)
+			list = append(list, *in.ClientID)
+		}
+		if in.ClientIDs != nil {
+			list = append(list, *in.ClientIDs...)
 		}
 		if in.GroupID != nil {
 			newGroup = strings.TrimSpace(*in.GroupID)
 		}
-		if msg := s.tpaTeamAccess(r, tenant, org, &newClient, &newGroup); msg != "" {
+		if msg := s.tpaTeamAccess(r, tenant, org, &list, &newGroup); msg != "" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
 			return
 		}
+		newClient, newClients = splitAccess(list)
 	}
 	sub := chi.URLParam(r, "sub")
 	if !s.tpaTeamMemberInScope(r, tenant, org, sub) {
 		http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
 		return
 	}
-	narrowing := setAccess && (newClient != "" || newGroup != "")
+	narrowing := setAccess && (newClient != "" || newGroup != "" || len(newClients) > 0)
 	if (role != "ADMIN" || narrowing) && s.tpaLastAdmin(r, tenant, org.ID, sub) {
 		http.Error(w, `{"error":"your organization needs at least one admin — make someone else an admin first"}`, http.StatusConflict)
 		return
 	}
 	res, err := s.db.Exec(r.Context(), `UPDATE public.tpa_users u
 		SET team_role=$4, client_id=CASE WHEN $6::bool THEN nullif($7,'')::uuid ELSE client_id END,
-		    group_id=CASE WHEN $6::bool THEN nullif($8,'')::uuid ELSE group_id END
+		    group_id=CASE WHEN $6::bool THEN nullif($8,'')::uuid ELSE group_id END,
+		    client_ids=CASE WHEN $6::bool THEN $9::uuid[] ELSE client_ids END
 		WHERE tenant=$1 AND tpa_id=$2 AND user_sub=$3 AND `+teamInScopeSQL("u", "$5"),
-		tenant, org.ID, sub, role, org.Scope(), setAccess, newClient, newGroup)
+		tenant, org.ID, sub, role, org.Scope(), setAccess, newClient, newGroup, newClients)
 	if err != nil || res.RowsAffected() == 0 {
 		http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
 		return
 	}
 	p := r.Context().Value(ctxPrincipal{}).(principal)
 	s.logAudit(r.Context(), tenant, "", "TPA_EMPLOYEE_ROLE", map[string]any{"tpa_id": org.ID, "user_id": sub, "team_role": role,
-		"access_changed": setAccess, "client_id": newClient, "group_id": newGroup, "by": p.Subject})
+		"access_changed": setAccess, "client_id": newClient, "group_id": newGroup, "client_ids": newClients, "by": p.Subject})
 	writeJSON(w, http.StatusOK, map[string]any{"user_sub": sub, "team_role": role})
 }
 
@@ -497,7 +556,7 @@ func (s *server) tpaGroupsList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if org.ClientScope != "" { // a client's login does not see how the TPA arranges its other clients
+	if org.ClientScope != "" || org.severalClients() { // a login limited to chosen clients does not see how the TPA arranges the others
 		writeJSON(w, http.StatusOK, map[string]any{"groups": []any{}})
 		return
 	}
