@@ -203,9 +203,9 @@ func (s *server) tpaPaymentSetup(w http.ResponseWriter, r *http.Request) {
 	if org.ClientScope != "" { // a client's login saves methods for that client, never for the TPA
 		in.ClientID = org.ClientScope
 	}
-	if org.GroupScope != "" && (in.ClientID == "" || !s.clientInScope(r.Context(), tenant, org.Scope(), in.ClientID)) {
-		http.Error(w, `{"error":"choose one of your group's clients"}`, http.StatusBadRequest)
-		return // a group's login saves methods for one of the group's clients, never for the TPA
+	if (org.GroupScope != "" || org.severalClients()) && (in.ClientID == "" || !s.clientInScope(r.Context(), tenant, org.Scope(), in.ClientID)) {
+		http.Error(w, `{"error":"choose one of your clients"}`, http.StatusBadRequest)
+		return // a group's (or client list's) login saves methods for one of its clients, never for the TPA
 	}
 	ownerKind, ownerID, name, email := "tpa", org.ID, org.Name, org.ContactEmail
 	if in.ClientID != "" {
@@ -378,7 +378,7 @@ func (s *server) tpaSavedMethodsList(w http.ResponseWriter, r *http.Request) {
 	if org.ClientScope != "" { // never the TPA's own methods, nor another client's
 		clientID = org.ClientScope
 	}
-	if org.GroupScope != "" { // a group's login: one of its clients' methods, never the TPA's own
+	if org.GroupScope != "" || org.severalClients() { // one of its clients' methods, never the TPA's own
 		var ok bool
 		if clientID, ok = s.scopedClientParam(r, tenant, org.ID, org.Scope()); !ok || clientID == org.Scope() {
 			writeJSON(w, http.StatusOK, map[string]any{"payment_methods": []savedMethod{}})

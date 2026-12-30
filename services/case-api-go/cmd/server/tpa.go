@@ -60,27 +60,44 @@ type tpaOrg struct {
 	// GroupScope: the provider group the login is limited to ("" = not limited to a group): every client in it.
 	GroupScope     string `json:"group_scope"`
 	GroupScopeName string `json:"group_scope_name"`
+	// ClientScopes: the clients the login is limited to when there are several (two or more), with their names in
+	// the same order; empty otherwise.
+	ClientScopes     []string `json:"client_scopes"`
+	ClientScopeNames []string `json:"client_scope_names"`
 }
 
+// severalClients: the login covers a chosen list of clients.
+func (o *tpaOrg) severalClients() bool { return len(o.ClientScopes) > 0 }
+
 // Scope is the login's scope key (tpa_client_scope.go): "" the whole TPA, its client, or its provider group.
-func (o *tpaOrg) Scope() string { return scopeKey(o.ClientScope, o.GroupScope) }
+func (o *tpaOrg) Scope() string { return scopeKey(o.ClientScope, o.GroupScope, o.ClientScopes) }
 
 // tpaForPrincipal resolves the caller's TPA org (linked via tpa_users).
 func (s *server) tpaForPrincipal(r *http.Request, tenant string) (*tpaOrg, error) {
 	p := r.Context().Value(ctxPrincipal{}).(principal)
 	var o tpaOrg
+	var several string
 	err := s.db.QueryRow(r.Context(), `
 		SELECT t.id, t.name, t.contact_name, t.contact_email, t.status, t.claim_code,
 		       u.team_role, coalesce(u.client_id::text,''), coalesce(cl.party_name,''),
-		       coalesce(u.group_id::text,''), coalesce(gr.name,'')
+		       coalesce(u.group_id::text,''), coalesce(gr.name,''),
+		       coalesce((SELECT json_agg(json_build_array(c.id::text, c.party_name) ORDER BY lower(c.party_name))
+		                 FROM public.tpa_clients c WHERE c.id = ANY(u.client_ids))::text, '[]')
 		FROM public.tpa_users u JOIN public.tpas t ON t.id = u.tpa_id
 		LEFT JOIN public.tpa_clients cl ON cl.id = u.client_id
 		LEFT JOIN public.tpa_provider_groups gr ON gr.id = u.group_id
 		WHERE u.tenant=$1 AND u.user_sub=$2`, tenant, p.Subject).
 		Scan(&o.ID, &o.Name, &o.ContactName, &o.ContactEmail, &o.Status, &o.InviteCode, &o.TeamRole, &o.ClientScope, &o.ClientScopeName,
-			&o.GroupScope, &o.GroupScopeName)
+			&o.GroupScope, &o.GroupScopeName, &several)
 	if err != nil {
 		return nil, fmt.Errorf("no TPA organization linked to your account — claim one with your claim code")
+	}
+	var pairs [][2]string
+	if json.Unmarshal([]byte(several), &pairs) != nil {
+		return nil, fmt.Errorf("your access could not be read — try again")
+	}
+	for _, p := range pairs {
+		o.ClientScopes, o.ClientScopeNames = append(o.ClientScopes, p[0]), append(o.ClientScopeNames, p[1])
 	}
 	if o.Status != "ACTIVE" {
 		return nil, fmt.Errorf("TPA organization is %s", o.Status)
@@ -414,8 +431,8 @@ func (s *server) tpaAddClient(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"party_name required"}`, http.StatusBadRequest)
 		return
 	}
-	if org.ClientScope != "" {
-		http.Error(w, `{"error":"forbidden: a client's login cannot add clients"}`, http.StatusForbidden)
+	if org.ClientScope != "" || org.severalClients() {
+		http.Error(w, `{"error":"forbidden: a login limited to chosen clients cannot add clients"}`, http.StatusForbidden)
 		return
 	}
 	if org.GroupScope != "" { // a group's login adds clients to its own group, whatever the request says
@@ -473,9 +490,11 @@ func (s *server) tpaListClients(w http.ResponseWriter, r *http.Request) {
 		SELECT c.id, c.party_name, c.party_type, c.contact_email, c.status, c.created_at,
 		       (SELECT count(*) FROM public.case_origin o WHERE o.client_id=c.id) AS case_count,
 		       coalesce(c.group_id::text,'') AS group_id, coalesce(g.name,'') AS group_name,
-		       coalesce(l.filename,'') AS auth_letter, coalesce(l.uploaded_at::text,'') AS auth_letter_at
+		       coalesce(l.filename,'') AS auth_letter, coalesce(l.uploaded_at::text,'') AS auth_letter_at,
+		       coalesce(sl.filename,'') AS staff_letter, coalesce(sl.uploaded_at::text,'') AS staff_letter_at
 		FROM public.tpa_clients c LEFT JOIN public.tpa_provider_groups g ON g.id=c.group_id
 		LEFT JOIN public.tpa_client_letters l ON l.tenant=c.tenant AND l.client_id=c.id AND l.ended_at IS NULL
+		LEFT JOIN public.tpa_staff_letters sl ON sl.tenant=c.tenant AND sl.tpa_id=c.tpa_id AND sl.client_id=c.id AND sl.ended_at IS NULL
 		WHERE c.tenant=$1 AND c.tpa_id=$2 AND `+tpaScopeSQL("c.id", "$3")+` ORDER BY lower(coalesce(g.name,'~')), c.party_name`, tenant, org.ID, clientID)
 	writeJSON(w, http.StatusOK, map[string]any{"clients": rows})
 }
@@ -514,10 +533,9 @@ func (s *server) tpaSetClientStatus(w http.ResponseWriter, r *http.Request) {
 // tpaIntake files a dispute on behalf of an initiating party. Uses the
 // standard gated intake (payment link + upload link go to the TPA contact);
 // the case_origin row ties the dispute to both the TPA and the client.
+// No "I am human" check here (2026-12-30): the TPA is signed in, which is proof enough; the check stays on the
+// public forms.
 func (s *server) tpaIntake(w http.ResponseWriter, r *http.Request) {
-	if !portalTurnstilePassed(w, r) { // "I am human" on the portal filing forms, not for API keys (turnstile.go)
-		return
-	}
 	p := r.Context().Value(ctxPrincipal{}).(principal)
 	if !hasAnyRole(p, "TPA", "CASE_MANAGER", "PM", "FEDERAL_ADMIN", "PLATFORM_ADMIN") {
 		http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
@@ -854,7 +872,7 @@ func (s *server) fileTPADisputeOpt(r *http.Request, tenant string, org *tpaOrg, 
 		s.attachPackageDocsToCase(r, tenant, onboardingKinds["tpa"], packageID, caseID, "tpa:"+org.Name)
 	}
 	s.attachClientLetter(r, tenant, clientID, caseID, "tpa:"+org.Name)
-	s.attachStaffLetter(r, tenant, org.ID, caseID, "tpa:"+org.Name) // who at the TPA may act for it
+	s.attachStaffLetter(r, tenant, org.ID, clientID, caseID, "tpa:"+org.Name) // who at the TPA may act for it, for this client
 	// The person at the TPA who filed it, by the full name on their team record (a login name never matches the
 	// names on a letter), for the AOR check against the letter's named staff (aorCheck).
 	filer := uploaderName(r)

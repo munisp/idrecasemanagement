@@ -689,6 +689,9 @@ const Api = (() => {
       tpaStaffLetterAdd: (file) => { const fd = new FormData(); fd.append("file", file); return req("POST", `${t()}/tpa/staff-letter`, fd, true); },
       tpaStaffLetterFile: (name) => download(`${t()}/tpa/staff-letter?file=1`, name || "staff-authorization-letter.pdf"),
       tpaStaffLetterRemove: () => req("DELETE", `${t()}/tpa/staff-letter`),
+      tpaClientStaffLetterAdd: (clientId, file) => { const fd = new FormData(); fd.append("file", file); return req("POST", `${t()}/tpa/clients/${clientId}/staff-letter`, fd, true); },
+      tpaClientStaffLetterFile: (clientId, name) => download(`${t()}/tpa/clients/${clientId}/staff-letter?file=1`, name || "staff-authorization-letter.pdf"),
+      tpaClientStaffLetterRemove: (clientId) => req("DELETE", `${t()}/tpa/clients/${clientId}/staff-letter`),
       draftGet: (form) => req("GET", `${t()}/drafts/${form}`),
       draftPut: (form, data) => req("PUT", `${t()}/drafts/${form}`, data),
       draftDelete: (form) => req("DELETE", `${t()}/drafts/${form}`),
@@ -709,8 +712,9 @@ const Api = (() => {
       tpaAddClient: (body) => req("POST", `${t()}/tpa/clients`, body),
       tpaTeam: () => req("GET", `${t()}/tpa/team`),
       tpaTeamAdd: (body) => req("POST", `${t()}/tpa/team`, body),
-      // access: undefined leaves what the login covers; otherwise { client_id, group_id } ("" both = the whole TPA).
-      tpaTeamRole: (sub, role, access) => req("PATCH", `${t()}/tpa/team/${encodeURIComponent(sub)}`, access === undefined ? { team_role: role } : { team_role: role, client_id: access.client_id || "", group_id: access.group_id || "" }),
+      // access: undefined leaves what the login covers; otherwise { client_ids, group_id } (none of either = the whole TPA).
+      tpaTeamRole: (sub, role, access) => req("PATCH", `${t()}/tpa/team/${encodeURIComponent(sub)}`, access === undefined ? { team_role: role }
+        : { team_role: role, client_id: "", client_ids: access.client_ids || [], group_id: access.group_id || "" }),
       tpaTeamRemove: (sub) => req("DELETE", `${t()}/tpa/team/${encodeURIComponent(sub)}`),
       tpaGroups: () => req("GET", `${t()}/tpa/groups`),
       tpaGroupAdd: (body) => req("POST", `${t()}/tpa/groups`, body),
@@ -777,6 +781,8 @@ const Api = (() => {
       hpTaskCreate: (body) => req("POST", `${t()}/hp/tasks`, body),
       hpTaskDone: (id) => req("POST", `${t()}/hp/tasks/${id}/done`),
       tpaTaskDone: (id) => req("POST", `${t()}/tpa/tasks/${id}/done`),
+      orgTasks: (kind, status) => req("GET", `${t()}/${kind === "hp" ? "hp" : "tpa"}/tasks?status=${encodeURIComponent(status || "open")}`),
+      orgTaskReopen: (kind, id) => req("POST", `${t()}/${kind === "hp" ? "hp" : "tpa"}/tasks/${id}/reopen`),
       tpaSavedMethods: (clientId) => req("GET", `${t()}/tpa/payment-methods` + (clientId ? `?client_id=${encodeURIComponent(clientId)}` : "")),
       tpaMethodSetup: (clientId, label) => req("POST", `${t()}/tpa/payment-methods/setup`, { client_id: clientId || "", label: label || "" }),
       tpaMethodSetupConfirm: (sessionId) => req("POST", `${t()}/tpa/payment-methods/setup/${encodeURIComponent(sessionId)}/confirm`),

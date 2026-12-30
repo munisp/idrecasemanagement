@@ -1638,7 +1638,7 @@ const Views = (() => {
          ...soon.slice(0, 3).map((i) => `${fmtDate(i.due)} · ${esc(i.label)}`), !soon.length ? "Nothing due this week" : ""],
         "location.hash='#/calendar'", "", overdue ? "tone-bad" : ""));
       const bs = batches.batches || [];
-      if (!org.client_scope && !org.group_scope && org.team_role !== "FINANCE") cards.push(homeCard("Bulk filings", String(bs.length), [bs[0] ? `latest: ${esc(bs[0].batch_ref || "")} · ${fmtDate(bs[0].created_at)}` : "File many disputes from one ZIP"], g("bulk")));
+      if (!org.client_scope && !org.group_scope && !(org.client_scopes || []).length && org.team_role !== "FINANCE") cards.push(homeCard("Bulk filings", String(bs.length), [bs[0] ? `latest: ${esc(bs[0].batch_ref || "")} · ${fmtDate(bs[0].created_at)}` : "File many disputes from one ZIP"], g("bulk")));
       const paid = cs.reduce((n, c) => n + Number(c.paid_cents || 0), 0);
       cards.push(homeCard("Paid to date", usdC(paid), [`across ${plural(cs.filter((c) => Number(c.paid_cents) > 0).length, "dispute")}`], g("disputes")));
     } else {
@@ -3003,6 +3003,30 @@ const Views = (() => {
     if (added) { UI.toast(`${added} document${added === 1 ? "" : "s"} added`); App.rerender(); }
     if (bad.length) { if (added) setTimeout(() => UI.toast(bad.join("; "), { kind: "warn", duration: 9000 }), 300); else msg.innerHTML = `<span class="error">${esc(bad.join("; "))}</span>`; }
   }
+  // Which side a dispute document came from, for the parties' document list.
+  function docFrom(x) {
+    const by = x.uploaded_by || "", name = x.filename || "";
+    if (by.startsWith("respondent:") || /^Responding party rebuttal as submitted /.test(name)) return "Responding party";
+    if (/^Filing packet as filed /.test(name)) return "Filing party";
+    if (/^(tpa|filer|health-plan|plan|hp|auto)(:|$)/.test(by)) return "Filing party";
+    if (/^(requested|sharebox|email)(:|$)/.test(by)) return "Sent on request";
+    return "Review office";
+  }
+  // The responding party's answer, as the other side sees it: who answered and when, its note, and its rebuttal
+  // form as submitted (one of the documents).
+  function filerResponseCard(c, docs, id) {
+    const r = c.response;
+    if (!r) return "";
+    const who = esc(r.respondent || (r.side === "PROVIDER" ? "The provider" : "The health plan"));
+    const rec = docs.find((x) => /^Responding party rebuttal as submitted /.test(x.filename || ""));
+    const what = r.response_status === "OPT_OUT_REQUESTED" ? `${who} asked to opt out of this dispute${r.responded_at ? ` on ${fmtDate(r.responded_at)}` : ""}. The attorney decides.`
+      : `${who} sent its response${r.responded_at ? ` on ${fmtDate(r.responded_at)}` : ""}.`;
+    return `<div class="card"><h2>The other side's response</h2><p>${what}</p>
+      ${r.note ? `<blockquote class="rsp-note">${esc(r.note)}</blockquote>` : ""}
+      ${rec ? `<p><a href="javascript:void(0)" onclick="Views.previewCaseDoc('${id}','${rec.doc_id}', this.dataset.name)" data-name="${esc(rec.filename)}">View its rebuttal form</a>
+        · <a href="javascript:void(0)" onclick="Views.downloadDoc('${id}','${rec.doc_id}')">download</a></p>` : ""}
+      <p class="muted">Its response documents are listed under Documents below.</p></div>`;
+  }
   async function filerCase(id) {
     const kind = can("TPA") ? "tpa" : can("HEALTH_PLAN") ? "hp" : ""; // an invited party pays and answers elsewhere
     if (kind) {
@@ -3021,12 +3045,13 @@ const Views = (() => {
       <p class="muted">Filed for ${esc(d.initiating_party || "your client")} · opened ${fmtDate(c.opened_at)}</p>
       <div id="filer-docreq-${id}"></div>
       ${kind ? `<div class="card"><h2>Dispute details</h2><div id="filer-summary-${id}"><p class="muted">Loading…</p></div></div>` : ""}
+      ${filerResponseCard(c, list, id)}
       ${c.lock === "AWAITING_PAYMENT" ? `<div class="case-lock" role="status"><b>Awaiting payment.</b> The review starts once the initial fee is paid.
         <span id="filer-fee-${id}"></span></div>` : ""}
       ${clocks.length ? `<div class="sla-cluster">` + clocks.map((cl) => `<div class="sla-card"><span class="sla ${cl.state}" style="font-size:16px">${clockChip(cl)}</span>
         <span class="lbl">${esc(cl.label)}</span><span class="cite">due ${esc(cl.due)}</span>${cl.due && cl.state !== "closed" && cl.state !== "paused" ? countdown(cl.due) : ""}</div>`).join("") + `</div>` : ""}
-      <div class="card"><h2>Documents</h2>${list.length && (can("TPA") || can("HEALTH_PLAN")) ? `<p><button class="mini secondary" onclick="Views.orgDocsDownload('${can("TPA") ? "tpa" : "hp"}', {case_id: '${id}'}, this)">Download all documents</button></p>` : ""}${list.length ? `<table><thead><tr><th>File</th><th>Type</th><th>Received</th><th></th></tr></thead><tbody>` +
-        list.map((x) => `<tr><td>${esc(x.filename || x.name || "document")}</td><td>${esc(x.doc_type || "")}</td><td>${fmtDate(x.uploaded_at || x.created_at)}</td>
+      <div class="card"><h2>Documents</h2>${list.length && (can("TPA") || can("HEALTH_PLAN")) ? `<p><button class="mini secondary" onclick="Views.orgDocsDownload('${can("TPA") ? "tpa" : "hp"}', {case_id: '${id}'}, this)">Download all documents</button></p>` : ""}${list.length ? `<table><thead><tr><th>File</th><th>From</th><th>Type</th><th>Received</th><th></th></tr></thead><tbody>` +
+        list.map((x) => `<tr><td>${esc(x.filename || x.name || "document")}</td><td>${docFrom(x)}</td><td>${esc(x.doc_type || "")}</td><td>${fmtDate(x.uploaded_at || x.created_at)}</td>
           <td><a href="javascript:void(0)" onclick="Views.previewCaseDoc('${id}','${x.doc_id}', this.dataset.name)" data-name="${esc(x.filename || "")}">view</a> ·
             <a href="javascript:void(0)" onclick="Views.downloadDoc('${id}','${x.doc_id}')">download</a></td></tr>`).join("") + `</tbody></table>`
         : `<p class="muted">${kind ? "No documents yet." : "No documents yet. Use the upload link in your email to send the claim documents."}</p>`}
@@ -9986,7 +10011,7 @@ const Views = (() => {
       <div id="tpa-org"></div>
       <div id="tpa-client-kpis"></div>
       <div class="rpt-tabs" role="tablist" id="tpa-tabs">
-        ${tab("disputes", "Disputes", true)}${tab("clients", "Clients", true)}${tab("groups", "Provider groups", true)}${tab("file", "File a dispute", true)}${tab("drafts", "Drafts", true)}${tab("bulk", "Bulk filing", true)}${tab("team", "Team", true)}${tab("paymethods", "Payment methods", true)}${tab("docreq", "Document requests", true)}${tab("finance", "Finance", true)}${tab("audit", "Audit log", true)}
+        ${tab("disputes", "Disputes", true)}${tab("clients", "Clients", true)}${tab("groups", "Provider groups", true)}${tab("file", "File a dispute", true)}${tab("drafts", "Drafts", true)}${tab("bulk", "Bulk filing", true)}${tab("team", "Team", true)}${tab("paymethods", "Payment methods", true)}${tab("docreq", "Document requests", true)}${tab("tasks", "Tasks", true)}${tab("finance", "Finance", true)}${tab("audit", "Audit log", true)}
         ${staff ? tab("oversight", "All TPAs", false) + (onb ? tab("reviews", "Documents to review", false) : "") : ""}
       </div>
       ${onb ? `<div class="card tpa-pkg" id="tpa-pkg-card" style="display:none"><div class="tpa-pkg-head"><h2>Documents for one dispute</h2>
@@ -10071,7 +10096,6 @@ const Views = (() => {
             <p class="muted">Provider type and network status decide the minimum amount a dispute must reach. If you're not sure, leave them: we read them from the documents where they say, and the reviewer confirms.</p>
             <p class="muted">You pay the fee in the portal (Pay now on the dispute, or Pay all). Once the reviewer finds it eligible, the health plan is emailed that the dispute is against it and sees it on its dashboard.</p>
             <div id="tpa-file-result" aria-live="assertive"></div>
-            ${HumanCheck.box("tpa-file-btn")}
             <p><button class="btn-primary" id="tpa-file-btn" type="submit" form="tpa-file-form">File dispute</button></p></div>
         </section>
 
@@ -10108,7 +10132,6 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
             <form class="inline-form" data-task="bulk_filing" onsubmit="event.preventDefault(); Views.tpaBulkDisputesFn(this)">
               <input name="batch_ref" placeholder="your batch name, e.g. BATCH-2026-10-14" required style="min-width:16em" />
               <input name="file" type="file" accept=".zip,application/zip,.csv,text/csv" required />
-              ${HumanCheck.box("tpa-bd-btn")}
               <button class="mini">Upload ZIP or CSV</button></form>
             <div id="tpa-bd-result"></div></div>
           <div class="card"><h2>Your bulk filings</h2>
@@ -10129,6 +10152,9 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
         <section data-tpa-panel="docreq" style="display:none"><div class="card"><h2>Document requests</h2>
           <p class="muted">Documents the review team asked you for, on the disputes you filed. Upload and send them here.</p>
           <div id="tpa-docreq"><p class="muted">Loading…</p></div></div></section>
+        <section data-tpa-panel="tasks" style="display:none"><div class="card"><h2>Tasks</h2>
+          <p class="muted">Your organization's own to-dos, shared by everyone on your team. They also show on the Calendar on their due date.</p>
+          <div id="tpa-tasks"><p class="muted">Loading…</p></div></div></section>
         <section data-tpa-panel="audit" style="display:none"><div class="card"><h2>Audit log</h2>
           <p class="muted">Everything done in your organization's account — by your team, by the office on your behalf, and by the system — newest first. Each entry is chained to the one before it, so a removed or altered entry shows.</p>
           <form class="inline-form" onsubmit="event.preventDefault(); Views.orgAuditBox('tpa-audit', 'tpa')">
@@ -10176,10 +10202,12 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
       oversight: () => tpaAdminBox(),
       audit: () => orgAuditBox("tpa-audit", "tpa"),
       docreq: () => orgDocReqBox("tpa-docreq", "tpa"),
+      tasks: () => orgTasksBox("tpa"),
       paymethods: () => tpaOwnMethodsBox(),
       finance: () => tpaFinanceBox(),
     }[k] || (() => {}))();
     if (k === "finance" && !tpaTab._booted) tpaFinanceBox();
+    if (k === "tasks" && !tpaTab._booted) orgTasksBox("tpa");
     if (k === "drafts" && !tpaTab._booted) draftsTabBox("tpa");
     if (k === "paymethods" && !tpaTab._booted) tpaOwnMethodsBox();
     if (k === "groups" && !tpaTab._booted) tpaGroupsBox();
@@ -10251,9 +10279,12 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
       const r = await Api.program.tpaMe();
       const code = r.tpa.invite_code;
       const login = window._tpaLogin = { team_role: r.tpa.team_role || "", client_scope: r.tpa.client_scope || "", client_name: r.tpa.client_scope_name || "",
-        group_scope: r.tpa.group_scope || "", group_name: r.tpa.group_scope_name || "" };
-      // grp: limited to a provider group -- its clients (the server narrows every list), with a picker among them.
-      const oneClient = !!login.client_scope, grp = !!login.group_scope, limited = oneClient || grp, fin = login.team_role === "FINANCE";
+        group_scope: r.tpa.group_scope || "", group_name: r.tpa.group_scope_name || "",
+        clients: r.tpa.client_scopes || [], client_names: r.tpa.client_scope_names || [] };
+      login.several = login.clients.length > 0;
+      // grp: limited to a provider group or to several chosen clients -- those clients (the server narrows every list),
+      // with a picker among them.
+      const oneClient = !!login.client_scope, several = login.several, grp = !!login.group_scope || several, limited = oneClient || grp, fin = login.team_role === "FINANCE";
       let picker = "";
       if (oneClient) Api.program.tpaSelect("");
       else {
@@ -10262,18 +10293,18 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
         if (sel.id && !all.some((c) => c.id === sel.id)) Api.program.tpaSelect("");
         const cur = Api.program.tpaSelected().id;
         picker = `<label class="tpa-client-pick"><span class="muted">Client</span>
-          <select aria-label="Show one client" onchange="Views.tpaClientSelect(this)"><option value="">${grp ? `All of ${esc(login.group_name)}` : "All clients"}</option>
+          <select aria-label="Show one client" onchange="Views.tpaClientSelect(this)"><option value="">${several ? "All your clients" : grp ? `All of ${esc(login.group_name)}` : "All clients"}</option>
             ${all.map((c) => `<option value="${esc(c.id)}"${c.id === cur ? " selected" : ""}>${esc(c.party_name)}</option>`).join("")}</select></label>`;
       }
       const isStaff = can("CASE_MANAGER", "PM", "FINANCE", "FEDERAL_ADMIN", "PLATFORM_ADMIN");
       orgBox.innerHTML = `<div class="tpa-org-line"><span class="tpa-org-name">${esc(r.tpa.name)}</span>
         <span class="muted">${esc(r.tpa.contact_email)}</span> ${badge(r.tpa.status)}
-        ${oneClient ? `<span class="badge s-ck-clear">Client: ${esc(login.client_name)}</span>` : ""}${grp ? `<span class="badge s-ck-clear">Provider group: ${esc(login.group_name)}</span>` : ""}${fin ? '<span class="badge">Finance</span>' : ""}${picker}
+        ${oneClient ? `<span class="badge s-ck-clear">Client: ${esc(login.client_name)}</span>` : ""}${login.group_scope ? `<span class="badge s-ck-clear">Provider group: ${esc(login.group_name)}</span>` : ""}${several ? `<span class="badge s-ck-clear" title="${esc(login.client_names.join(", "))}">Clients: ${login.clients.length} chosen</span>` : ""}${fin ? '<span class="badge">Finance</span>' : ""}${picker}
         ${App.feature("entity360") && isStaff ? `<button class="mini" onclick="CrmViews.openEntity360('tpas','${r.tpa.id}')">Entity 360</button>` : ""}
         ${isStaff ? `<button class="mini" onclick="Views.tpaUnlinkFn()">Stop acting as this TPA</button>` : ""}</div>`;
       document.getElementById("tpa-team").innerHTML = `
         <div class="card"><h2>Employees</h2>
-          <p class="muted">Everyone at ${esc(r.tpa.name)} who signs in to this portal. <b>Admins</b> add and remove employees; <b>Staff</b> file, pay and track disputes; <b>Finance</b> handles payments only. <b>Access</b> sets what each employee covers: all clients, one provider group (every client in it, including ones added later), or one client. Each employee gets their own login, emailed to them.</p>
+          <p class="muted">Everyone at ${esc(r.tpa.name)} who signs in to this portal. <b>Admins</b> add and remove employees; <b>Staff</b> file, pay and track disputes; <b>Finance</b> handles payments only. <b>Access</b> sets what each employee covers: all clients, one provider group (every client in it, including ones added later), or the clients you choose — one or several. Each employee gets their own login, emailed to them.</p>
           <div id="tpa-team-list"><p class="muted">Loading…</p></div>
           <div id="tpa-team-add"></div></div>
         ${limited ? "" : `<div class="card" id="tpa-staff-letter"><p class="muted">Loading…</p></div>${(setTimeout(tpaStaffLetterBox, 0), "")}`}
@@ -10289,10 +10320,10 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
       tpaBody.style.display = "";
       document.querySelectorAll("#tpa-tabs .tpa-ws").forEach((b) => { b.style.display = ""; });
       // Hiding is a courtesy; the server refuses all of these (tpa_client_scope.go).
-      const hide = [...(limited || fin ? ["groups", "bulk"] : []), ...(limited ? ["paymethods"] : []), ...(fin ? ["file", "drafts", "team", "docreq"] : []),
+      const hide = [...(limited || fin ? ["groups", "bulk", "tasks"] : []), ...(limited ? ["paymethods"] : []), ...(fin ? ["file", "drafts", "team", "docreq"] : []),
         ...(limited && login.team_role === "STAFF" ? ["team"] : []), ...(["ADMIN", "FINANCE"].includes(login.team_role) || can("FEDERAL_ADMIN", "PLATFORM_ADMIN") ? [] : ["finance"])];
       hide.forEach((k) => { const b = document.querySelector(`#tpa-tabs [data-tab="${k}"]`); if (b) b.style.display = "none"; });
-      if (oneClient || fin) document.querySelectorAll('[data-tpa-panel="clients"] .cl-head-act, [data-tpa-panel="clients"] details.tpa-more').forEach((el) => { el.style.display = "none"; });
+      if (oneClient || several || fin) document.querySelectorAll('[data-tpa-panel="clients"] .cl-head-act, [data-tpa-panel="clients"] details.tpa-more').forEach((el) => { el.style.display = "none"; });
       else if (grp) document.querySelectorAll('[data-tpa-panel="clients"] details.tpa-more').forEach((el) => { el.style.display = "none"; }); // a group adds clients one by one, into its group
       let saved = ""; try { saved = localStorage.getItem("idre.tpaTab") || ""; } catch { /* private window */ }
       const savedBtn = saved && document.querySelector(`#tpa-tabs [data-tab="${saved}"]`);
@@ -10338,7 +10369,7 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
     box.innerHTML = `<h2>Staff authorization letter</h2>
       <p class="muted">On your letterhead and signed by an officer: the staff who may act for your organization on Florida claim
         disputes (<a href="/assets/aor-letter-example.pdf" target="_blank" rel="noopener">see an example</a>). It goes with every dispute you file,
-        so you don't upload it each time.</p>
+        so you don't upload it each time. A client can have its own staff letter (Clients tab, open the client): that client's disputes carry it instead.</p>
       ${l ? `<p>On file: <button type="button" class="linkish" onclick="Views.tpaStaffLetterGetFn('${esc(l.filename)}')">${esc(l.filename)}</button>
           <span class="muted">— added by ${esc(l.uploaded_by)}, ${fmtDate(l.uploaded_at)}</span></p>` : `<p class="warn-box">No letter on file yet.</p>`}
       ${admin ? `<label class="pf-file">${l ? "Replace it" : "Add it"} (PDF) <input type="file" accept="application/pdf,.pdf" onchange="Views.tpaStaffLetterAddFn(this)" /></label>
@@ -10353,6 +10384,19 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
   async function tpaStaffLetterRemoveFn() {
     if (!(await UI.confirm("Remove the staff authorization letter?", "New disputes won't carry it. It stays in the record, and disputes already filed keep their copy.", "Remove", true))) return;
     try { await Api.program.tpaStaffLetterRemove(); UI.toast("Letter removed"); tpaStaffLetterBox(); } catch (e) { UI.toast(e.message, { kind: "warn" }); }
+  }
+  async function tpaClientStaffLetterAddFn(clientId, input) {
+    if (!input.files[0]) return;
+    try { await Api.program.tpaClientStaffLetterAdd(clientId, input.files[0]); UI.toast("Staff letter saved — it goes on this client's new disputes"); tpaClientsBox(); }
+    catch (e) { input.value = ""; UI.toast(e.message, { kind: "warn" }); }
+  }
+  async function tpaClientStaffLetterGetFn(clientId, name) {
+    try { await Api.program.tpaClientStaffLetterFile(clientId, name); } catch (e) { UI.toast(e.message, { kind: "warn" }); }
+  }
+  async function tpaClientStaffLetterRemoveFn(clientId) {
+    if (!(await UI.confirm("Remove this client's staff letter?", "New disputes for this client will use your organization's staff letter instead. It stays in the record, and disputes already filed keep their copy.", "Remove", true))) return;
+    try { await Api.program.tpaClientStaffLetterRemove(clientId); UI.toast("Letter removed"); tpaClientsBox(); }
+    catch (e) { UI.toast(e.message, { kind: "warn" }); }
   }
   async function tpaLetterUploadFn(clientId, input) {
     if (!input.files[0]) return;
@@ -10577,7 +10621,7 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
       <span class="muted">Answer the disputes filed against your plan, and file disputes for your employer groups, networks and facilities</span></div>
       <div id="hp-org"></div>
       <div class="rpt-tabs" role="tablist" id="hp-tabs">
-        ${tab("against", "Disputes against us", true)}${tab("parties", "Your parties", true)}${tab("file", "File a dispute", true)}${tab("drafts", "Drafts", true)}${tab("docreq", "Document requests", true)}${tab("invoices", "Invoices", true)}${tab("audit", "Audit log", true)}
+        ${tab("against", "Disputes against us", true)}${tab("parties", "Your parties", true)}${tab("file", "File a dispute", true)}${tab("drafts", "Drafts", true)}${tab("docreq", "Document requests", true)}${tab("tasks", "Tasks", true)}${tab("invoices", "Invoices", true)}${tab("audit", "Audit log", true)}
         ${staff ? tab("oversight", "All plans", false) + tab("reviews", "Documents to review", false) : ""}
       </div>
       <div id="hp-body" style="display:none">
@@ -10643,6 +10687,9 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
         <section data-hp-panel="invoices" style="display:none"><div class="card"><h2>Invoices</h2>
           <p class="muted">The review invoices billed to your plan. Pay one here by bank account (ACH): it clears in 3–5 business days, and the invoice shows paid once it has.</p>
           <div id="hp-invoices"><p class="muted">Loading…</p></div></div></section>
+        <section data-hp-panel="tasks" style="display:none"><div class="card"><h2>Tasks</h2>
+          <p class="muted">Your organization's own to-dos, shared by everyone on your team. They also show on the Calendar on their due date.</p>
+          <div id="hp-tasks"><p class="muted">Loading…</p></div></div></section>
         <section data-hp-panel="audit" style="display:none"><div class="card"><h2>Audit log</h2>
           <p class="muted">Everything done in your organization's account — by your team, by the office on your behalf, and by the system — newest first. Each entry is chained to the one before it, so a removed or altered entry shows.</p>
           <form class="inline-form" onsubmit="event.preventDefault(); Views.orgAuditBox('hp-audit', 'hp')">
@@ -10681,7 +10728,9 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
       audit: () => orgAuditBox("hp-audit", "hp"),
       docreq: () => orgDocReqBox("hp-docreq", "hp"),
       invoices: () => hpInvoicesBox(),
+      tasks: () => orgTasksBox("hp"),
     }[k] || (() => {}))();
+    if (k === "tasks" && !hpTab._booted) orgTasksBox("hp");
     if (k === "invoices" && !hpTab._booted) hpInvoicesBox();
     if (k === "audit" && !hpTab._booted) orgAuditBox("hp-audit", "hp");
     if (k === "drafts" && !hpTab._booted) draftsTabBox("hp");
@@ -11133,7 +11182,7 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
       <button class="mini" onclick="Views.payClientFn('${c.id}', this)">Pay ${usdC(c.owed.cents)}</button></div>` : ""}`;
     const groupSel = (c) => groups.length ? `<select class="mini" aria-label="Provider group for ${esc(c.party_name)}" onchange="Views.tpaClientGroupFn('${c.id}', this.value)">
         <option value="">No group</option>${groups.map((g) => `<option value="${g.id}"${g.id === c.group_id ? " selected" : ""}>${esc(g.name)}</option>`).join("")}</select>` : "";
-    const lg = window._tpaLogin || {}, fin = lg.team_role === "FINANCE", restricted = fin || !!lg.client_scope || !!lg.group_scope;
+    const lg = window._tpaLogin || {}, fin = lg.team_role === "FINANCE", restricted = fin || !!lg.client_scope || !!lg.group_scope || !!lg.several;
     const actions = (c) => `<div class="cl-act">${tpaClReady(c) && !fin ? `<button class="mini" onclick="Views.tpaFileFor('${c.id}')">File a dispute</button>` : ""}
       ${onb ? `${fin ? "" : `<button class="mini ghost" onclick="Views.tpaProfileForm('${c.id}')">Profile</button>`}<button class="mini ghost" onclick="Views.tpaPaymentForm('${c.id}')">Payment</button>` : ""}
       ${restricted ? "" : `${groupSel(c)}
@@ -11146,6 +11195,17 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
             <button type="button" class="mini ghost" data-name="${esc(c.auth_letter)}" onclick="Views.tpaLetterGetFn('${c.id}', this.dataset.name)">Download</button>${pick("Replace")}
             ${fin ? "" : `<button type="button" class="mini ghost" onclick="Views.tpaLetterRemoveFn('${c.id}')">Remove</button>`}</div>`
         : `<div class="muted">None on file</div><div class="cl-steps">${pick("Upload letter")}</div>`;
+    };
+    // The staff who may act for the TPA on this client's disputes: optional; when set it goes on this client's new
+    // disputes in place of the organization's own staff letter. Admins keep it.
+    const staffLetter = (c) => {
+      const admin = lg.team_role === "ADMIN" || can("FEDERAL_ADMIN", "PLATFORM_ADMIN");
+      const pick = (label) => admin ? `<label class="mini button-like">${label}<input type="file" hidden accept=".pdf,application/pdf" onchange="Views.tpaClientStaffLetterAddFn('${c.id}', this)" /></label>` : "";
+      return c.staff_letter
+        ? `<div>${esc(c.staff_letter)}</div><div class="muted">added ${fmtDate(c.staff_letter_at)} · goes on this client's new disputes</div><div class="cl-steps">
+            <button type="button" class="mini ghost" data-name="${esc(c.staff_letter)}" onclick="Views.tpaClientStaffLetterGetFn('${c.id}', this.dataset.name)">Download</button>${pick("Replace")}
+            ${admin ? `<button type="button" class="mini ghost" onclick="Views.tpaClientStaffLetterRemoveFn('${c.id}')">Remove</button>` : ""}</div>`
+        : `<div class="muted">None — new disputes use your organization's staff letter</div><div class="cl-steps">${pick("Upload letter")}</div>`;
     };
     const row = (c) => {
       const open = onlyOne || tpaCl.open.has(c.id);
@@ -11161,6 +11221,7 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
         ${part("Contact", esc(c.contact_email || "No email"))}
         ${part("Set up", setup(c))}
         ${part("Letter of authorization", letter(c))}
+        ${part("Staff authorization letter", staffLetter(c))}
         ${onb ? part("Checks", checks(c)) : ""}
         ${part("Disputes", disputes(c))}
         ${part("Actions", actions(c))}</div></td></tr>`;
@@ -11267,6 +11328,53 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
       </p>${started.length ? `<div class="muted">or use a set uploaded earlier for this client:</div><div class="pkg-pick">${started.map((pk) => `<button type="button" class="mini ghost"${pkgTitle(pk)} onclick="Views.tpaFileDocsUse('${pk.id}','${esc(client)}','${pk.mode}','${pk.status}')">${esc(pkgLabel(pk))}</button>`).join("")}</div>` : ""}`;
   }
 
+  // ── The Tasks tab: the organization's own to-dos (org_tasks.go), the same tasks the Calendar shows ──
+  const orgTasksState = { tpa: "open", hp: "open" };
+  async function orgTasksBox(kind, show) {
+    const box = document.getElementById(`${kind}-tasks`);
+    if (!box) return;
+    if (show) orgTasksState[kind] = show;
+    const st = orgTasksState[kind];
+    let tasks = [], cases = [];
+    try {
+      [tasks, cases] = await Promise.all([
+        Api.program.orgTasks(kind, st).then((r) => r.tasks || []),
+        (kind === "hp" ? Api.program.hpCalendar() : Api.cm.calendar()).catch(() => []),
+      ]);
+    } catch (e) { box.innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
+    const caseOpts = [...new Map((cases || []).filter((i) => i.case_id && i.case_number).map((i) => [i.case_id, i.case_number])).entries()];
+    const soon = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10);
+    const caseLink = (t) => t.case_id ? (kind === "hp" ? `<a href="javascript:CrmViews.calGo('against','${esc(t.case_id)}')">${esc(t.case_number || "dispute")}</a>`
+      : `<a href="#/cases/${esc(t.case_id)}">${esc(t.case_number || "dispute")}</a>`) : '<span class="muted">—</span>';
+    const pill = (k, label) => `<button type="button" class="mini${st === k ? "" : " ghost"}" aria-pressed="${st === k}" onclick="Views.orgTasksBox('${kind}', '${k}')">${label}</button>`;
+    box.innerHTML = `<form class="inline-form" onsubmit="event.preventDefault(); Views.orgTaskAddFn(this, '${kind}')">
+        <input name="subject" placeholder="What needs doing, e.g. Call the clinic about the EOB" required maxlength="300" style="flex:1;min-width:260px" aria-label="Task" />
+        <input name="due" type="date" required value="${soon}" aria-label="Due date" />
+        <select name="case_id" aria-label="Dispute"><option value="">no dispute</option>${caseOpts.map(([id, n]) => `<option value="${esc(id)}">${esc(n)}</option>`).join("")}</select>
+        <button class="mini">Add task</button></form>
+      <p>${pill("open", "Open")} ${pill("done", "Done")}</p>
+      ${tasks.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Task</th><th>${st === "done" ? "Done" : "Due"}</th><th>Dispute</th>${kind === "tpa" ? "<th>Added by</th>" : ""}<th></th></tr></thead><tbody>
+        ${tasks.map((t) => `<tr><td>${esc(t.subject)}</td>
+          <td>${st === "done" ? fmtDate(t.completed_at) : `${fmtDate(t.due_date)}${t.overdue ? ' <span class="badge s-rejected">Overdue</span>' : ""}`}</td>
+          <td>${caseLink(t)}</td>${kind === "tpa" ? `<td>${esc(t.added_by || "—")}</td>` : ""}
+          <td>${st === "done" ? `<button type="button" class="mini ghost" onclick="Views.orgTaskReopenFn('${kind}', '${t.id}')">Reopen</button>`
+            : `<button type="button" class="mini" onclick="Views.orgTaskDoneFn('${kind}', '${t.id}')">Done</button>`}</td></tr>`).join("")}</tbody></table></div>`
+        : `<p class="muted">${st === "done" ? "Nothing done in the last 180 days." : "No open tasks. Add one above."}</p>`}`;
+  }
+  async function orgTaskAddFn(form, kind) {
+    const body = { subject: form.subject.value, due_date: form.due.value, case_id: form.case_id.value };
+    try { await (kind === "hp" ? Api.program.hpTaskCreate(body) : Api.program.tpaTaskCreate(body)); UI.toast("Task added"); orgTasksBox(kind, "open"); }
+    catch (e) { UI.toast(e.message, { kind: "warn" }); }
+  }
+  async function orgTaskDoneFn(kind, id) {
+    try { await (kind === "hp" ? Api.program.hpTaskDone(id) : Api.program.tpaTaskDone(id)); UI.toast("Task done"); orgTasksBox(kind); }
+    catch (e) { UI.toast(e.message, { kind: "warn" }); }
+  }
+  async function orgTaskReopenFn(kind, id) {
+    try { await Api.program.orgTaskReopen(kind, id); UI.toast("Task reopened"); orgTasksBox(kind); }
+    catch (e) { UI.toast(e.message, { kind: "warn" }); }
+  }
+
   // ── TPA employees (tpa_team.go) ──
   async function tpaTeamBox() {
     const list = document.getElementById("tpa-team-list"), add = document.getElementById("tpa-team-add");
@@ -11279,25 +11387,21 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
       const roleCell = (m) => admin && !m.is_me
         ? `<select class="mini" aria-label="Role for ${esc(m.full_name || m.email)}" onchange="Views.tpaTeamRoleFn('${m.user_sub}', this.value)">${roleOpts(m.team_role)}</select>`
         : badge(roleWords[m.team_role] || m.team_role);
-      // Access: what a login covers -- all clients, one provider group (every client in it), or one client. A client's
-      // admin works inside its client; a group's admin inside its group (the group itself, or one of its clients); the
-      // organization's own admins place each login anywhere. The server holds each admin to this (tpa_team.go).
-      const lg = window._tpaLogin || {}, oneClient = !!lg.client_scope, grp = !!lg.group_scope;
+      // Access: what a login covers -- all clients, one provider group (every client in it), or chosen clients (one or
+      // more). A client's admin works inside its client; a group's admin inside its group (the group itself, or some of
+      // its clients); an admin limited to chosen clients inside those; the organization's own admins place each login
+      // anywhere. The server holds each admin to this (tpa_team.go).
+      const lg = window._tpaLogin || {}, oneClient = !!lg.client_scope;
       const [clients, groups] = admin && !oneClient ? await Promise.all([
         Api.program.tpaClientsAll().then((x) => x.clients || []),
-        grp ? Promise.resolve([]) : Api.program.tpaGroups().then((x) => (x.groups || []).filter((g) => g.status === "ACTIVE")).catch(() => []),
+        lg.group_scope || lg.several ? Promise.resolve([]) : Api.program.tpaGroups().then((x) => (x.groups || []).filter((g) => g.status === "ACTIVE")).catch(() => []),
       ]) : [[], []];
-      const accessOf = (m) => m.group_id ? `g:${m.group_id}` : m.client_id ? `c:${m.client_id}` : "";
-      const opt = (v, label, cur) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(label)}</option>`;
-      const accessOpts = (cur) => (grp ? opt(`g:${lg.group_scope}`, `All of ${lg.group_name}`, cur) : opt("", "All clients", cur))
-        + (groups.length ? `<optgroup label="Provider groups">${groups.map((g) => opt(`g:${g.id}`, g.name, cur)).join("")}</optgroup>` : "")
-        + (clients.length ? `<optgroup label="${grp ? `Clients in ${esc(lg.group_name)}` : "Clients"}">${clients.map((c) => opt(`c:${c.id}`, c.party_name, cur)).join("")}</optgroup>` : "");
-      const accessWords = (m) => m.group_id ? `Group: ${m.group_name}` : m.client_id ? m.client_name : "All clients";
-      const accessCell = (m) => admin && !oneClient && !m.is_me
-        ? `<select class="mini" aria-label="Access for ${esc(m.full_name || m.email)}" onchange="Views.tpaTeamClientFn('${m.user_sub}', '${m.team_role}', this.value)">${accessOpts(accessOf(m))}</select>`
-        : esc(accessWords(m));
+      tpaTeamPick = { clients, groups, team };
       const sel = Api.program.tpaSelected().id;
-      const addDefault = sel ? `c:${sel}` : grp ? `g:${lg.group_scope}` : "";
+      const addDefault = sel ? { client_ids: [sel] } : tpaAllAccess();
+      const accessCell = (m) => admin && !oneClient && !m.is_me
+        ? `${esc(tpaAccessWords(tpaAccessOf(m)))} <button type="button" class="mini ghost" aria-label="Change access for ${esc(m.full_name || m.email)}" onclick="Views.tpaTeamClientFn('${m.user_sub}', '${m.team_role}')">Change</button>`
+        : esc(tpaAccessWords(tpaAccessOf(m)));
       list.innerHTML = team.length ? `<table class="tbl"><thead><tr><th>Name</th><th>Email</th><th>Username</th><th>Role</th><th>Access</th><th>Since</th><th></th></tr></thead><tbody>
         ${team.map((m) => `<tr><td>${esc(m.full_name || "—")}${m.is_me ? ' <span class="muted">(you)</span>' : ""}</td><td>${esc(m.email || "—")}</td>
           <td class="mono">${esc(m.username || "—")}</td><td>${roleCell(m)}</td><td>${accessCell(m)}</td><td>${fmtDate(m.linked_at)}</td>
@@ -11308,7 +11412,8 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
           <input name="full_name" placeholder="full name" required />
           <input name="email" type="email" data-email-check placeholder="work email — sign-in details go here" required />
           <select name="team_role" aria-label="Role">${roleOpts("STAFF")}</select>
-          ${oneClient ? "" : `<select name="access" aria-label="Access">${accessOpts(addDefault)}</select>`}
+          ${oneClient ? "" : `<input type="hidden" name="access" value="${esc(JSON.stringify(addDefault))}" />
+            <button type="button" class="mini ghost" data-access-btn onclick="Views.tpaTeamAddAccessFn(this.form)">Access: ${esc(tpaAccessWords(addDefault))}</button>`}
           <button class="mini">Add employee</button></form><div id="tpa-team-msg"></div>`
         : '<p class="muted">Ask one of your admins to add or remove employees.</p>';
     } catch (e) { list.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
@@ -11318,8 +11423,8 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
     const msg = document.getElementById("tpa-team-msg"), btn = form.querySelector("button");
     btn.disabled = true;
     try {
-      const a = tpaAccessValue(form.access ? form.access.value : "");
-      const r = await Api.program.tpaTeamAdd({ full_name: form.full_name.value, email: form.email.value, team_role: form.team_role.value, client_id: a.client_id, group_id: a.group_id });
+      const a = form.access ? JSON.parse(form.access.value || "{}") : {};
+      const r = await Api.program.tpaTeamAdd({ full_name: form.full_name.value, email: form.email.value, team_role: form.team_role.value, client_ids: a.client_ids || [], group_id: a.group_id || "" });
       msg.innerHTML = `<p class="ok">Added — ${esc(r.note)}. Their username is <span class="mono">${esc(r.username)}</span>.</p>`;
       form.reset(); tpaTeamBox();
     } catch (e) { msg.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
@@ -11331,14 +11436,72 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
     catch (e) { UI.toast(e.message, { kind: "warn" }); }
     tpaTeamBox();
   }
-  // "g:<id>" a provider group, "c:<id>" one client, "" the whole TPA.
-  function tpaAccessValue(v) {
-    return { group_id: v.startsWith("g:") ? v.slice(2) : "", client_id: v.startsWith("c:") ? v.slice(2) : "" };
+  // Access is { group_id } (a provider group), { client_ids: [...] } (chosen clients), or {} (everything the admin itself
+  // covers: the whole TPA, its group, or its own chosen clients).
+  let tpaTeamPick = { clients: [], groups: [], team: [] };
+  function tpaAllAccess() {
+    const lg = window._tpaLogin || {};
+    return lg.group_scope ? { group_id: lg.group_scope } : lg.several ? { client_ids: [...lg.clients] } : {};
   }
-  async function tpaTeamClientFn(sub, role, value) {
-    const a = tpaAccessValue(value);
-    try { await Api.program.tpaTeamRole(sub, role, a); UI.toast(a.group_id ? "Now covers that provider group" : a.client_id ? "Now limited to that client" : "Now covers all clients"); }
-    catch (e) { UI.toast(e.message, { kind: "warn" }); }
+  function tpaAccessOf(m) {
+    return m.group_id ? { group_id: m.group_id, group_name: m.group_name }
+      : (m.clients || []).length ? { client_ids: m.clients.map((c) => c.id), names: m.clients.map((c) => c.name) }
+      : m.client_id ? { client_ids: [m.client_id], names: [m.client_name] } : {};
+  }
+  function tpaAccessWords(a) {
+    const lg = window._tpaLogin || {};
+    if (a.group_id) return `Group: ${a.group_name || (a.group_id === lg.group_scope ? lg.group_name : (tpaTeamPick.groups.find((g) => g.id === a.group_id) || {}).name || "")}`;
+    const ids = a.client_ids || [];
+    if (!ids.length) return "All clients";
+    if (lg.several && ids.length === lg.clients.length && ids.every((id) => lg.clients.includes(id))) return "All your clients";
+    const names = a.names || ids.map((id) => (tpaTeamPick.clients.find((c) => c.id === id) || {}).party_name || "a client");
+    return names.length <= 2 ? names.join(" and ") : `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
+  }
+  // The picker: everything the admin covers, a provider group (the organization's own admins), or chosen clients.
+  async function tpaAccessPicker(cur, who) {
+    const lg = window._tpaLogin || {}, { clients, groups } = tpaTeamPick;
+    const chosen = new Set(cur.group_id ? [] : (cur.client_ids || []));
+    const allWords = lg.group_scope ? `All of ${lg.group_name}, including clients added to it later` : lg.several ? "All your clients" : "All clients, including ones added later";
+    const mode = cur.group_id && cur.group_id !== lg.group_scope ? "group" : chosen.size && !(lg.several && chosen.size === lg.clients.length) ? "clients" : "all";
+    const html = `<fieldset class="access-pick" style="border:0;padding:0;margin:0">
+        <legend class="muted" style="margin-bottom:8px">What ${esc(who)} can see and work on</legend>
+        <label style="display:block;margin:6px 0"><input type="radio" name="mode" value="all"${mode === "all" ? " checked" : ""}> ${esc(allWords)}</label>
+        ${groups.length ? `<label style="display:block;margin:6px 0"><input type="radio" name="mode" value="group"${mode === "group" ? " checked" : ""}> A provider group, including clients added to it later</label>
+          <select name="group" aria-label="Provider group" style="margin:0 0 6px 24px">${groups.map((g) => `<option value="${esc(g.id)}"${g.id === cur.group_id ? " selected" : ""}>${esc(g.name)}</option>`).join("")}</select>` : ""}
+        <label style="display:block;margin:6px 0"><input type="radio" name="mode" value="clients"${mode === "clients" ? " checked" : ""}> Only the clients I choose</label>
+        ${clients.length > 8 ? `<input type="search" placeholder="Find a client" aria-label="Find a client" style="margin:0 0 6px 24px;width:calc(100% - 24px)"
+            oninput="const q=this.value.toLowerCase(); this.parentNode.querySelectorAll('.access-client').forEach((l) => { l.style.display = l.textContent.toLowerCase().includes(q) ? '' : 'none'; })">` : ""}
+        <div style="margin-left:24px;max-height:260px;overflow:auto;border:1px solid var(--line, #ddd);border-radius:6px;padding:4px 8px">
+          ${clients.length ? clients.map((c) => `<label class="access-client" style="display:block;padding:4px 0"><input type="checkbox" name="c:${esc(c.id)}"${chosen.has(c.id) ? " checked" : ""}
+            onchange="if (this.checked) this.closest('form').querySelector('input[name=mode][value=clients]').checked = true"> ${esc(c.party_name)}</label>`).join("")
+            : '<p class="muted">No clients yet.</p>'}
+        </div></fieldset>`;
+    const v = await UI.modal({ title: `Access for ${who}`, html, submitLabel: "Save access" });
+    if (!v) return null;
+    if (v.mode === "group") return { group_id: v.group || "" };
+    if (v.mode === "clients") {
+      const ids = Object.keys(v).filter((k) => k.startsWith("c:")).map((k) => k.slice(2));
+      if (!ids.length) { UI.toast("Tick at least one client, or choose all clients.", { kind: "warn" }); return null; }
+      return { client_ids: ids };
+    }
+    return tpaAllAccess();
+  }
+  async function tpaTeamAddAccessFn(form) {
+    const cur = JSON.parse(form.access.value || "{}");
+    const a = await tpaAccessPicker(cur, (form.full_name.value || "").trim() || "the new employee");
+    if (!a) return;
+    form.access.value = JSON.stringify(a);
+    form.querySelector("[data-access-btn]").textContent = `Access: ${tpaAccessWords(a)}`;
+  }
+  async function tpaTeamClientFn(sub, role) {
+    const m = tpaTeamPick.team.find((x) => x.user_sub === sub);
+    if (!m) return;
+    const a = await tpaAccessPicker(tpaAccessOf(m), m.full_name || m.email || "this employee");
+    if (!a) return;
+    try {
+      await Api.program.tpaTeamRole(sub, role, a);
+      UI.toast(a.group_id ? "Now covers that provider group" : (a.client_ids || []).length ? `Now covers ${tpaAccessWords(a)}` : "Now covers all clients");
+    } catch (e) { UI.toast(e.message, { kind: "warn" }); }
     tpaTeamBox();
   }
 
@@ -11526,7 +11689,6 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
     if (btn) { btn.disabled = true; btn.textContent = "Filing…"; }
     try {
       packet.attachments = await PacketForm.attachments(document.getElementById("tpa-packet"));
-      HumanCheck.use("tpa-file-btn");
       const r = await Api.program.tpaIntake({
         packet, client_id: form.client_id.value, package_id: form.package_id ? form.package_id.value : "",
         contact_name: d.provider_contact || "", disputed_amount_cents: amount, notes: "",
@@ -11542,7 +11704,7 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
       out.scrollIntoView({ behavior: "smooth", block: "center" });
       UI.toast(`Dispute ${r.case_number} filed`);
     } catch (e) { if (window.Telemetry) Telemetry.taskError("file_dispute", e.message); fileAlert(form, out, "This dispute wasn't filed.", e.message, e.problems); }
-    finally { HumanCheck.reset("tpa-file-btn"); if (btn) { btn.disabled = false; btn.textContent = "File dispute"; } }
+    finally { if (btn) { btn.disabled = false; btn.textContent = "File dispute"; } }
   }
 
   // The TPA's disputes, grouped under the provider (client) they were filed
@@ -11812,9 +11974,7 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
     const btn = form.querySelector("button"); btn.disabled = true;
     out.innerHTML = '<p class="muted">Uploading and reading the file…</p>';
     try {
-      HumanCheck.use("tpa-bd-btn");
       const r = await Api.program.tpaBulkDisputes(form.batch_ref.value.trim(), form.file.files[0]);
-      HumanCheck.reset("tpa-bd-btn");
       if (r.idempotent_replay) { out.innerHTML = `<p class="muted">${esc(r.note)}</p>`; tpaBdToggle(r.batch_id, true); return; }
       out.innerHTML = `<p>${r.filed ? `<b>${r.filed} dispute(s) filed</b> without documents — add them on each dispute` : `${r.waiting_for_documents} dispute(s) accepted and waiting for their documents to be checked`}${r.refused ? `, <b>${r.refused} refused</b>` : ""}.</p>
         <table class="tbl"><thead><tr><th>Row</th><th>Dispute</th><th>Client</th><th>Documents</th><th>Result</th></tr></thead><tbody>
@@ -12097,7 +12257,7 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
           <span><b>Each client's own card or bank account</b><span class="muted"> — one charge per client, on the method saved for it</span></span></label>
         <div class="pay-sub" data-for="CLIENT"><table class="tbl"><thead><tr><th>Client</th><th class="num">Disputes</th><th class="num">Fees</th><th>Charged to</th></tr></thead><tbody>${clientRows}</tbody></table>
           ${clientsReady < clients.length ? `<p class="muted">${clients.length - clientsReady} client${clients.length - clientsReady === 1 ? " has" : "s have"} nothing ready on file; ${clients.length - clientsReady === 1 ? "its" : "their"} disputes stay unpaid this time.</p>` : ""}</div>
-        ${(window._tpaLogin || {}).client_scope || (window._tpaLogin || {}).group_scope ? "" : `<label class="pay-opt"><input type="radio" name="source" value="TPA" ${ownReady.length ? "" : "disabled"} ${!clientsReady && ownReady.length ? "checked" : ""} />
+        ${(window._tpaLogin || {}).client_scope || (window._tpaLogin || {}).group_scope || (window._tpaLogin || {}).several ? "" : `<label class="pay-opt"><input type="radio" name="source" value="TPA" ${ownReady.length ? "" : "disabled"} ${!clientsReady && ownReady.length ? "checked" : ""} />
           <span><b>Your organization's card or bank account</b><span class="muted"> — one charge for all of them</span></span></label>
         <div class="pay-sub" data-for="TPA">${ownReady.length ? `<select name="own">${ownReady.map((m) => `<option value="${esc(m.id)}">${methodWords(m).replace(/<[^>]+>/g, "")}</option>`).join("")}</select>`
           : `<span class="muted">Nothing saved yet.</span> <button type="button" class="mini" onclick="Views.tpaMethodAdd('')">Add a card or bank account</button>`}</div>`}
@@ -13827,5 +13987,5 @@ ${canAct ? `<p class="muted" style="margin-top:6px">To act on a TPA's behalf, as
     }, "…");
   }
 
-  return { partyInvoicePayFn, hpInvoicesBox, estimateMatrix, suggestEstimate, verifyDisputeSummaryFn, saveSummaryText, openEligReview, invParty, asstActRun, asstActCancel, claimMarkFn, claimDetail, claimDetailAll, savePacketForm, npiReviewDecideFn, claim, assignToMe, exclusionDecideFn, dashboard, cases, caseDetail, newDispute, sortCases, voice, reports, showAnalysis, retryAnalysis, check, assign, unassign, unassignHelper, letter, saveCurrentView, escalate, relate, feeTransfer, peek, askGraph, rptSlaFilter, voiceIntakeFilter, voiceLogFilter, settleInvoice, qaQueue, qaReview, qaDecide, intake, intakeFilter, intakeFiledWithFilter, newIntake, advanceIntake, deliverables, submitDeliverable, requestDeliverable, finance, payInvoice, moveDoc, downloadDoc, downloadZip, rulesAdmin, rulesAuditFilter, ruleEdit, ruleDelete, rulesSave, bindRulesAdmin, uploadCheck, clearCheck, requestRescan, copilotBrief, copilotDraftQA, copilotPropose, copilotDecideBatch, assistant, assistantChip, mountAssistantFab, handleAssistantMessage, asstQaDecide, asstShareAdd, asstShareRemove, assistantTool, asstRequestUpload, asstCheck, asstSendMail, asstClearCheck, corrTemplateBody, timeAdd, inbox, inboxOpen, inboxAttachment, inboxCompose, inboxSend, inboxFilesPicked, inboxOutlookConnect, inboxOutlookSync, inboxOutlookDisconnect, inboxFolder, inboxFilter, inboxMore, myTimesheet, myTimeRange, myTimeListBox, myTimeAdd, myTimeEditStart, myTimeSave, myTimeDel, timeReport, templatesPage, tplShowTab, tplEdit, tplSlug, tplInsert, tplSave, tplDelete, tplPreview, tplHistory, tplUsageDefault, tplUsageAdd, tplUsageRemove, corrTemplatesFor, timeReportRun, timeReportPreset, timeReportDates, timeReportReset, timeReportPick, timeReportTab, timeReportSend, timeReportCsv, timeRateSet, asstTimeAdd, bulkIntakeFile, bulkIntakeSubmit, createTenantFlow, renameTenantFlow, createFederalAdminFlow, addTenantStaffFlow, teamAdmin, autoAssignToggle, autoAssignRotation, autoAssignRole, autoAssignBacklog, staffFilter, staffOpen, setStaffEnabled, deleteStaffMember, auditLog, opsDashboard, billingInvoices, billingGen, billingActFn, billingDetail, billingExportFn, billingPayForm, billingPayRun, billingFilter: (f) => billingList({ status: f.status.value, start: f.start.value, end: f.end.value }), arapView, arapRecord, arapSettle, arapVoid, arapApFilter, arapArFilter, arapNacha, arapNachaFile, reconView, reconImportRun, reconFetchRun, reconMatchRun, reconOpen, reconResolveFn, reconBatchFilter, flReportFn, checksView, checksFilter: (st) => checksBox(st), checkUploadFn, checkOpen, checkClearFn, checkMatchFn, tpaView, tpaClaimFn, tpaUnlinkFn, tpaInviteCodeFn, tpaAddClientFn, tpaTeamAddFn, tpaTeamRoleFn, tpaTeamRemoveFn, tpaGroupAddFn, tpaGroupRenameFn, tpaGroupStatusFn, tpaClientGroupFn, tpaClientStatusFn, tpaFileFn, tpaDashBox, tpaProvClick, tpaCasesFilter, tpaEditDisputeFn, tpaAdminStatusFn, tpaBulkFile, tpaBulkSubmit, tpaBatchesBox, tpaBatchDetail, mailLog, mailLogFilter, mailLogBody, mailFileToCase, mailRejectHeld, orgSendersBox, orgSenderAdd, orgSenderRemove, caseSenderAdd, caseSenderRemove, caseReplyCodeRotate, programSendersBox, programSenderAdd, programSenderRemove, mailLogAttachment, companyOutlookConnect, companyOutlookSync, companyOutlookDisconnect, copyText, mailSetup, systemMailSave, saveReviewNote, saveDisputeSummary, saveCostEstimate, setOpenedDateFn, confirmAor, eligChecklist, wfAct, wfAnytime, fwaAct, saveContractDates, myTimePromptFill, saveCaseInfo, saveMailRecipients, qaSendFn, flAdhocFn, era835Fn, correctField, correctCheck, paymentsView, payTabFn, payHistoryFilter, railRoutingCheck, railAccountAddFn, railAccountDelFn, railDownload, railAchDebitFn, railWireFn, railIclFn, railMetro2Fn, railReturnsFn, railFileDetailFn, railScreenFn, screenListFn, screenMore, railAttachAuthFn, offerForm, determinationForm, caseOffers, queueView, pmQueueView, partyCases, partyCaseDetail, partyInviteForm, batchableModal, insightsView, featuresAdmin, billingFilter: (f) => billingList(f.status.value), tpaLetterUploadFn, tpaLetterGetFn, tpaLetterRemoveFn, tpaFilingOpen, tpaFilingEdit, tpaFilingCancel, tpaFilingSave, tpaFilingWithdraw, caseChangeDecideFn, draftDiscard, draftNewFn, draftOpenFn, draftsTabOpen, draftsTabNew, draftsTabDiscard, docReqFilterFn, tpaPickToggle, tpaPickGroup, tpaPickClear, tpaPickPay, tpaFilePacketClient, disputeDocAddFn, tpaOnboardingBox, tpaClientSelect, tpaFinanceExport, tpaTeamClientFn, moreDocsAdd, docReqPermissionFn, claimsCsvUpload, claimsCsvTemplate, tpaClientAddOpen, tpaGroupAddOpen, tpaClientFilter, tpaClientToggle, tpaFileFor, tpaFileDocsStart, tpaFileDocsUse, tpaFileDocsReset, tpaImportFn, tpaProfileForm, tpaPaymentForm, tpaPackageStart, tpaPackageBox, tpaSlotUpload, tpaSlotRemove, tpaMergedFn, tpaZipFn, hpView, hpBoot, hpClaimFn, hpAddPartyFn, hpOnboardingBox, hpImportFn, hpProfileForm, hpPaymentForm, hpPackageStart, hpPackageBox, hpSlotUpload, hpMergedFn, hpZipFn, hpFileFn, hpAdminBox, hpAdminStatusFn, railShowGenerated, hpUnlinkFn, onbReviewOpen, onbReviewDecide, filingPackagesFilter, tpaBulkDisputesFn, tpaBdBatchesBox, tpaBdReport, tpaTab, tpaPkgClose, tpaBdPay, tpaFeesPay, tpaBdTemplate, tpaBdSample, respondOpen, respondDocOpen, respondUploadFn, respondSubmitFn, respondOptOutFn, hpTab, tpaBdToggle, tpaBdItem, orgAuditBox, payDisputeFn, payClientFn, hpFeesPay, tpaMethodAdd, tpaMethodRemove, tpaProvToggle, orgAuditPage, docReqNew, docReqClose, docReqPage, orgDocReqBox, docReqUploadFn, docReqSubmitFn, rebrandTenantFlow, finChecksFilter, resolveUnappliedFn, tpaPayFilter, respondFilterFor, myActivityPage, auditMineToggle, orgGo, orgDocsDownload, sentRecordOpen, sentDocGetFn, docReqExtensionFn, previewDoc, previewCaseDoc, previewSentDoc, corrPreviewFn, mailTrackerFilter, qaDraftQualityBox, filePrefillFn, corrFillRecipientsFn: corrFillRecipients, intakeStepGo, productivity, productivityDetail, attentionGo, docReview, docAck, saveRespondent, openFilingPacket, finalOrderCopyRequested, archiveCaseFn, shareDocs, docAckCase, docAckAll, mailDocsLoad, mailDocsCount, tpaStaffLetterAddFn, tpaStaffLetterGetFn, tpaStaffLetterRemoveFn, invSplit, tpaWithdrawFn, reviewerAddFn, reviewerRemoveFn, appealsView, appealDetail, appealFilter, appealCreateFn, appealTransitionFn, appealAssignFn, appealLinkFn };
+  return { partyInvoicePayFn, hpInvoicesBox, estimateMatrix, suggestEstimate, verifyDisputeSummaryFn, saveSummaryText, openEligReview, invParty, asstActRun, asstActCancel, claimMarkFn, claimDetail, claimDetailAll, savePacketForm, npiReviewDecideFn, claim, assignToMe, exclusionDecideFn, dashboard, cases, caseDetail, newDispute, sortCases, voice, reports, showAnalysis, retryAnalysis, check, assign, unassign, unassignHelper, letter, saveCurrentView, escalate, relate, feeTransfer, peek, askGraph, rptSlaFilter, voiceIntakeFilter, voiceLogFilter, settleInvoice, qaQueue, qaReview, qaDecide, intake, intakeFilter, intakeFiledWithFilter, newIntake, advanceIntake, deliverables, submitDeliverable, requestDeliverable, finance, payInvoice, moveDoc, downloadDoc, downloadZip, rulesAdmin, rulesAuditFilter, ruleEdit, ruleDelete, rulesSave, bindRulesAdmin, uploadCheck, clearCheck, requestRescan, copilotBrief, copilotDraftQA, copilotPropose, copilotDecideBatch, assistant, assistantChip, mountAssistantFab, handleAssistantMessage, asstQaDecide, asstShareAdd, asstShareRemove, assistantTool, asstRequestUpload, asstCheck, asstSendMail, asstClearCheck, corrTemplateBody, timeAdd, inbox, inboxOpen, inboxAttachment, inboxCompose, inboxSend, inboxFilesPicked, inboxOutlookConnect, inboxOutlookSync, inboxOutlookDisconnect, inboxFolder, inboxFilter, inboxMore, myTimesheet, myTimeRange, myTimeListBox, myTimeAdd, myTimeEditStart, myTimeSave, myTimeDel, timeReport, templatesPage, tplShowTab, tplEdit, tplSlug, tplInsert, tplSave, tplDelete, tplPreview, tplHistory, tplUsageDefault, tplUsageAdd, tplUsageRemove, corrTemplatesFor, timeReportRun, timeReportPreset, timeReportDates, timeReportReset, timeReportPick, timeReportTab, timeReportSend, timeReportCsv, timeRateSet, asstTimeAdd, bulkIntakeFile, bulkIntakeSubmit, createTenantFlow, renameTenantFlow, createFederalAdminFlow, addTenantStaffFlow, teamAdmin, autoAssignToggle, autoAssignRotation, autoAssignRole, autoAssignBacklog, staffFilter, staffOpen, setStaffEnabled, deleteStaffMember, auditLog, opsDashboard, billingInvoices, billingGen, billingActFn, billingDetail, billingExportFn, billingPayForm, billingPayRun, billingFilter: (f) => billingList({ status: f.status.value, start: f.start.value, end: f.end.value }), arapView, arapRecord, arapSettle, arapVoid, arapApFilter, arapArFilter, arapNacha, arapNachaFile, reconView, reconImportRun, reconFetchRun, reconMatchRun, reconOpen, reconResolveFn, reconBatchFilter, flReportFn, checksView, checksFilter: (st) => checksBox(st), checkUploadFn, checkOpen, checkClearFn, checkMatchFn, tpaView, tpaClaimFn, tpaUnlinkFn, tpaInviteCodeFn, tpaAddClientFn, tpaTeamAddFn, tpaTeamRoleFn, tpaTeamRemoveFn, tpaGroupAddFn, tpaGroupRenameFn, tpaGroupStatusFn, tpaClientGroupFn, tpaClientStatusFn, tpaFileFn, tpaDashBox, tpaProvClick, tpaCasesFilter, tpaEditDisputeFn, tpaAdminStatusFn, tpaBulkFile, tpaBulkSubmit, tpaBatchesBox, tpaBatchDetail, mailLog, mailLogFilter, mailLogBody, mailFileToCase, mailRejectHeld, orgSendersBox, orgSenderAdd, orgSenderRemove, caseSenderAdd, caseSenderRemove, caseReplyCodeRotate, programSendersBox, programSenderAdd, programSenderRemove, mailLogAttachment, companyOutlookConnect, companyOutlookSync, companyOutlookDisconnect, copyText, mailSetup, systemMailSave, saveReviewNote, saveDisputeSummary, saveCostEstimate, setOpenedDateFn, confirmAor, eligChecklist, wfAct, wfAnytime, fwaAct, saveContractDates, myTimePromptFill, saveCaseInfo, saveMailRecipients, qaSendFn, flAdhocFn, era835Fn, correctField, correctCheck, paymentsView, payTabFn, payHistoryFilter, railRoutingCheck, railAccountAddFn, railAccountDelFn, railDownload, railAchDebitFn, railWireFn, railIclFn, railMetro2Fn, railReturnsFn, railFileDetailFn, railScreenFn, screenListFn, screenMore, railAttachAuthFn, offerForm, determinationForm, caseOffers, queueView, pmQueueView, partyCases, partyCaseDetail, partyInviteForm, batchableModal, insightsView, featuresAdmin, billingFilter: (f) => billingList(f.status.value), tpaLetterUploadFn, tpaLetterGetFn, tpaLetterRemoveFn, tpaFilingOpen, tpaFilingEdit, tpaFilingCancel, tpaFilingSave, tpaFilingWithdraw, caseChangeDecideFn, draftDiscard, draftNewFn, draftOpenFn, draftsTabOpen, draftsTabNew, draftsTabDiscard, docReqFilterFn, tpaPickToggle, tpaPickGroup, tpaPickClear, tpaPickPay, tpaFilePacketClient, disputeDocAddFn, tpaOnboardingBox, tpaClientSelect, tpaFinanceExport, tpaTeamClientFn, tpaTeamAddAccessFn, tpaClientStaffLetterAddFn, tpaClientStaffLetterGetFn, tpaClientStaffLetterRemoveFn, orgTasksBox, orgTaskAddFn, orgTaskDoneFn, orgTaskReopenFn, moreDocsAdd, docReqPermissionFn, claimsCsvUpload, claimsCsvTemplate, tpaClientAddOpen, tpaGroupAddOpen, tpaClientFilter, tpaClientToggle, tpaFileFor, tpaFileDocsStart, tpaFileDocsUse, tpaFileDocsReset, tpaImportFn, tpaProfileForm, tpaPaymentForm, tpaPackageStart, tpaPackageBox, tpaSlotUpload, tpaSlotRemove, tpaMergedFn, tpaZipFn, hpView, hpBoot, hpClaimFn, hpAddPartyFn, hpOnboardingBox, hpImportFn, hpProfileForm, hpPaymentForm, hpPackageStart, hpPackageBox, hpSlotUpload, hpMergedFn, hpZipFn, hpFileFn, hpAdminBox, hpAdminStatusFn, railShowGenerated, hpUnlinkFn, onbReviewOpen, onbReviewDecide, filingPackagesFilter, tpaBulkDisputesFn, tpaBdBatchesBox, tpaBdReport, tpaTab, tpaPkgClose, tpaBdPay, tpaFeesPay, tpaBdTemplate, tpaBdSample, respondOpen, respondDocOpen, respondUploadFn, respondSubmitFn, respondOptOutFn, hpTab, tpaBdToggle, tpaBdItem, orgAuditBox, payDisputeFn, payClientFn, hpFeesPay, tpaMethodAdd, tpaMethodRemove, tpaProvToggle, orgAuditPage, docReqNew, docReqClose, docReqPage, orgDocReqBox, docReqUploadFn, docReqSubmitFn, rebrandTenantFlow, finChecksFilter, resolveUnappliedFn, tpaPayFilter, respondFilterFor, myActivityPage, auditMineToggle, orgGo, orgDocsDownload, sentRecordOpen, sentDocGetFn, docReqExtensionFn, previewDoc, previewCaseDoc, previewSentDoc, corrPreviewFn, mailTrackerFilter, qaDraftQualityBox, filePrefillFn, corrFillRecipientsFn: corrFillRecipients, intakeStepGo, productivity, productivityDetail, attentionGo, docReview, docAck, saveRespondent, openFilingPacket, finalOrderCopyRequested, archiveCaseFn, shareDocs, docAckCase, docAckAll, mailDocsLoad, mailDocsCount, tpaStaffLetterAddFn, tpaStaffLetterGetFn, tpaStaffLetterRemoveFn, invSplit, tpaWithdrawFn, reviewerAddFn, reviewerRemoveFn, appealsView, appealDetail, appealFilter, appealCreateFn, appealTransitionFn, appealAssignFn, appealLinkFn };
 })();

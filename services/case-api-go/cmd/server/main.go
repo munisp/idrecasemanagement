@@ -963,7 +963,10 @@ func main() {
 		r.Post("/tpa/clients/{clientId}/authorization-letter", s.tpaLetterUpload) // the client's letter of authorization (tpa_client_letter.go)
 		r.Get("/tpa/clients/{clientId}/authorization-letter", s.tpaLetterGet)
 		r.Delete("/tpa/clients/{clientId}/authorization-letter", s.tpaLetterRemove)
-		r.Post("/tpa/staff-letter", s.tpaStaffLetterUpload) // the TPA's own staff authorization letter (tpa_staff_letter.go)
+		r.Post("/tpa/staff-letter", s.tpaStaffLetterUpload)                          // the TPA's own staff authorization letter (tpa_staff_letter.go)
+		r.Post("/tpa/clients/{clientId}/staff-letter", s.tpaClientStaffLetterUpload) // and one client's, used on that client's disputes
+		r.Get("/tpa/clients/{clientId}/staff-letter", s.tpaClientStaffLetterGet)
+		r.Delete("/tpa/clients/{clientId}/staff-letter", s.tpaClientStaffLetterRemove)
 		r.Get("/tpa/staff-letter", s.tpaStaffLetterGet)
 		r.Delete("/tpa/staff-letter", s.tpaStaffLetterRemove)
 		r.Post("/tpa/clients/{clientId}/payments", s.tpaAddPayment) // CARD/ACH rail
@@ -990,6 +993,8 @@ func main() {
 		r.Delete("/tpa/payment-methods/{methodId}", s.tpaSavedMethodRemove)
 		r.Post("/tpa/fees/options", s.tpaFeeOptions)
 		r.Post("/tpa/tasks", s.tpaTaskCreate)
+		r.Get("/tpa/tasks", s.tpaTaskList) // the Tasks tab (org_tasks.go)
+		r.Post("/tpa/tasks/{taskId}/reopen", s.tpaTaskReopen)
 		r.Post("/tpa/tasks/{taskId}/done", s.tpaTaskDone)
 		r.Get("/tpa/fees/runs/{runId}", s.tpaFeeRun)
 		r.Get("/tpa/audit", s.orgAuditLog("tpa")) // the TPA's own audit trail (orgaudit.go)
@@ -1039,6 +1044,8 @@ func main() {
 		r.Post("/hp/claim", s.claimHealthPlan)
 		r.Get("/hp/calendar", s.hpCalendar) // the plan's deadlines and tasks (hp_calendar.go)
 		r.Post("/hp/tasks", s.hpTaskCreate) // a task for the whole plan
+		r.Get("/hp/tasks", s.hpTaskList)    // the Tasks tab (org_tasks.go)
+		r.Post("/hp/tasks/{taskId}/reopen", s.hpTaskReopen)
 		r.Post("/hp/tasks/{taskId}/done", s.hpTaskDone)
 		r.Post("/hp/unlink", s.hpUnlink) // staff: stop acting for a plan
 		// The other side of disputes (respondents.go): a plan answers the
@@ -1880,10 +1887,20 @@ func (s *server) getCase(w http.ResponseWriter, r *http.Request) {
 	_ = json.Unmarshal(details, &dj)
 	var pd map[string]any
 	_ = json.Unmarshal(programDates, &pd)
+	var response any
 	if p, ok := r.Context().Value(ctxPrincipal{}).(principal); ok && isExternalOnly(p) {
 		dj, internal = filingDetails(dj), nil
+		// Both sides see the responding party's answer once it is in: who answered, when, its note, and (in the
+		// documents) its rebuttal form as submitted.
+		if rs, _ := s.queryRows(r, `
+			SELECT rs.name AS respondent, rs.side, rs.response_status, coalesce(rs.response_note,'') AS note,
+			       coalesce(rs.responded_at::text,'') AS responded_at
+			FROM public.case_respondents rs WHERE rs.tenant=$1 AND rs.case_id=$2 AND rs.response_status <> 'AWAITING'`, tenant, id); len(rs) > 0 {
+			response = rs[0]
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
+		"response": response,
 		"id": c.ID, "case_number": c.CaseNumber, "tenant": c.Tenant, "status": c.Status,
 		"service_line": c.ServiceLine, "qpa_cents": c.QPA, "disputed_amount_cents": c.DisputedAmount, "opened_at": c.OpenedAt,
 		"internal_status": internal, "agency_status": agency, "details": dj, "program_dates": pd,

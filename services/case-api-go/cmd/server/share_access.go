@@ -596,11 +596,15 @@ func (s *server) restrictedViewer(r *http.Request, p principal, tenant string, g
 	var kind, orgID, orgName, clientScope string
 	switch {
 	case hasRole(p, "TPA"):
+		// clientScope: the login's scope key (tpa_client_scope.go) -- one client, a provider group, or a list of clients.
+		var oneClient, group, several string
 		if s.db.QueryRow(r.Context(), `
-			SELECT 'tpa', t.id::text, t.name, coalesce(u.client_id::text,'') FROM public.tpa_users u JOIN public.tpas t ON t.id=u.tpa_id
-			WHERE u.tenant=$1 AND u.user_sub=$2`, tenant, p.Subject).Scan(&kind, &orgID, &orgName, &clientScope) != nil {
+			SELECT 'tpa', t.id::text, t.name, coalesce(u.client_id::text,''), coalesce(u.group_id::text,''), coalesce(array_to_string(u.client_ids, ','),'')
+			FROM public.tpa_users u JOIN public.tpas t ON t.id=u.tpa_id
+			WHERE u.tenant=$1 AND u.user_sub=$2`, tenant, p.Subject).Scan(&kind, &orgID, &orgName, &oneClient, &group, &several) != nil {
 			return shareViewer{}, false
 		}
+		clientScope = scopeKey(oneClient, group, splitIDs(several))
 	case hasRole(p, "HEALTH_PLAN"):
 		if s.db.QueryRow(r.Context(), `
 			SELECT 'plan', h.id::text, h.name FROM public.health_plan_users u JOIN public.health_plans h ON h.id=u.plan_id
@@ -619,8 +623,8 @@ func (s *server) restrictedViewer(r *http.Request, p principal, tenant string, g
 	if clientScope != "" {
 		var ok bool
 		_ = s.db.QueryRow(r.Context(), `
-			SELECT EXISTS(SELECT 1 FROM public.case_origin WHERE tenant=$1 AND case_id::text=$2 AND client_id::text=$3)
-			    OR EXISTS(SELECT 1 FROM public.case_respondents WHERE tenant=$1 AND case_id::text=$2 AND client_id::text=$3)`,
+			SELECT EXISTS(SELECT 1 FROM public.case_origin WHERE tenant=$1 AND case_id::text=$2 AND client_id IS NOT NULL AND `+tpaScopeSQL("client_id", "$3")+`)
+			    OR EXISTS(SELECT 1 FROM public.case_respondents WHERE tenant=$1 AND case_id::text=$2 AND client_id IS NOT NULL AND `+tpaScopeSQL("client_id", "$3")+`)`,
 			tenant, g.CaseID, clientScope).Scan(&ok)
 		if !ok {
 			return shareViewer{}, false

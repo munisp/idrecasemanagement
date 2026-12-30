@@ -1,8 +1,8 @@
 // tpa_client_scope.go — a TPA's logins scoped to one of its clients or provider groups, and its Finance role.
 //
-// public.tpa_users.client_id / group_id are the scope, read from the verified login and never from the request: both
-// NULL covers the whole TPA; client_id set means that one client only; group_id set means every client in that
-// provider group, as the group is now and as it grows. team_role FINANCE limits a login to payment operations, for the whole
+// public.tpa_users.client_id / group_id / client_ids are the scope, read from the verified login and never from the
+// request: all NULL covers the whole TPA; client_id set means that one client only; group_id set means every client in
+// that provider group, as the group is now and as it grows; client_ids set means exactly those clients (two or more). team_role FINANCE limits a login to payment operations, for the whole
 // TPA or for its one client.
 //
 // The boundary is deny by default. accessGuard sends every request of a restricted login through tpaScopeGuard: a
@@ -26,33 +26,61 @@ import (
 )
 
 // tpaLogin is how a login relates to its TPA. GroupID: the login is limited to one provider group, which is every
-// client in that group (now and later); ClientID: limited to one client. At most one of the two is set.
+// client in that group (now and later); ClientID: limited to one client; ClientIDs: limited to these clients (two or
+// more). At most one of the three is set.
 type tpaLogin struct {
 	TPAID, ClientID, GroupID, Role string
+	ClientIDs                      []string
 }
 
 func (l tpaLogin) restricted() bool { return l.scope() != "" || l.Role == "FINANCE" }
 
-func (l tpaLogin) scope() string { return scopeKey(l.ClientID, l.GroupID) }
+func (l tpaLogin) scope() string { return scopeKey(l.ClientID, l.GroupID, l.ClientIDs) }
 
-// A scope key names what a limited login covers: "" the whole TPA, a client's id, or groupScopePrefix + a group's id.
-// It always comes from the database, never from the request, so it may be put into a query.
-const groupScopePrefix = "group:"
+// A scope key names what a limited login covers: "" the whole TPA, a client's id, groupScopePrefix + a group's id, or
+// clientsScopePrefix + client ids joined by commas. It always comes from the database (uuids), never from the request,
+// so it may be put into a query.
+const (
+	groupScopePrefix   = "group:"
+	clientsScopePrefix = "clients:"
+)
 
-func scopeKey(clientID, groupID string) string {
+func scopeKey(clientID, groupID string, clientIDs []string) string {
 	if clientID != "" {
 		return clientID
 	}
 	if groupID != "" {
 		return groupScopePrefix + groupID
 	}
+	if len(clientIDs) == 1 {
+		return clientIDs[0]
+	}
+	if len(clientIDs) > 1 {
+		return clientsScopePrefix + strings.Join(clientIDs, ",")
+	}
 	return ""
 }
 
+// severalClientsKey: the key covers more than one client (a provider group, or a list of clients), so a list may be
+// narrowed further to one of them.
+func severalClientsKey(key string) bool {
+	return strings.HasPrefix(key, groupScopePrefix) || strings.HasPrefix(key, clientsScopePrefix)
+}
+
+// splitIDs turns the database's comma-joined ids back into a list ("" = none).
+func splitIDs(s string) []string {
+	if s == "" {
+		return nil
+	}
+	return strings.Split(s, ",")
+}
+
 // tpaScopeSQL: the client id column col is inside the scope key held by the parameter p ("$3"); an empty key passes all.
+// No '%' in it: callers put it inside fmt.Sprintf formats.
 func tpaScopeSQL(col, p string) string {
 	return "(" + p + "::text='' OR " + col + "::text=" + p + " OR " + col + " IN (SELECT gc.id FROM public.tpa_clients gc WHERE gc.group_id IS NOT NULL AND '" +
-		groupScopePrefix + "'||gc.group_id::text=" + p + "))"
+		groupScopePrefix + "'||gc.group_id::text=" + p + ") OR (starts_with(" + p + "::text, '" + clientsScopePrefix + "') AND " + col +
+		"::text = ANY(string_to_array(substr(" + p + "::text, " + fmt.Sprint(len(clientsScopePrefix)+1) + "), ','))))"
 }
 
 // tpaScopeLiteralSQL is tpaScopeSQL with the key written in; key from the database (a uuid, or the prefix and a uuid).
@@ -64,6 +92,14 @@ func tpaScopeLiteralSQL(col, key string) string {
 func (s *server) clientInScope(ctx context.Context, tenant, key, clientID string) bool {
 	if key == "" || key == clientID {
 		return true
+	}
+	if list, ok := strings.CutPrefix(key, clientsScopePrefix); ok {
+		for _, id := range strings.Split(list, ",") {
+			if clientID != "" && id == clientID {
+				return true
+			}
+		}
+		return false
 	}
 	g, isGroup := strings.CutPrefix(key, groupScopePrefix)
 	if !isGroup || clientID == "" {
@@ -81,7 +117,7 @@ type tpaScopedRoute struct {
 	re      *regexp.Regexp
 	check   string // what the id in the path must belong to the login's client: client, case, package, request, sentdoc, method, group, run; "" = the handler narrows it itself
 	finance bool   // open to a FINANCE login
-	client  bool   // open to a login scoped to one client
+	client  bool   // open to a login scoped to one client, or to a list of clients
 	group   bool   // open to a login scoped to a provider group (every route open to a client's login is)
 }
 
@@ -144,6 +180,9 @@ var tpaScopedRoutes = []tpaScopedRoute{
 	tpaRoute("GET", `^/tpa/clients/`+anyID+`/authorization-letter$`, "client", true, true),
 	tpaRoute("POST", `^/tpa/clients/`+anyID+`/authorization-letter$`, "client", false, true),
 	tpaRoute("DELETE", `^/tpa/clients/`+anyID+`/authorization-letter$`, "client", false, true),
+	tpaRoute("GET", `^/tpa/clients/`+anyID+`/staff-letter$`, "client", true, true),
+	tpaRoute("POST", `^/tpa/clients/`+anyID+`/staff-letter$`, "client", false, true),
+	tpaRoute("DELETE", `^/tpa/clients/`+anyID+`/staff-letter$`, "client", false, true),
 	tpaRoute("POST", `^/tpa/clients/`+anyID+`/packages$`, "client", false, true),
 	tpaRoute("GET", `^/tpa/packages/`+anyID+`$`, "package", false, true),
 	tpaRoute("POST", `^/tpa/packages/`+anyID+`/docs$`, "package", false, true),
@@ -173,7 +212,7 @@ func tpaScopedDecision(l tpaLogin, method, rel string) (allowed bool, check, id 
 		if m == nil {
 			continue
 		}
-		if (l.Role == "FINANCE" && !rt.finance) || (l.ClientID != "" && !rt.client) || (l.GroupID != "" && !rt.group) {
+		if (l.Role == "FINANCE" && !rt.finance) || ((l.ClientID != "" || len(l.ClientIDs) > 0) && !rt.client) || (l.GroupID != "" && !rt.group) {
 			return false, "", ""
 		}
 		if rt.check == "" || l.scope() == "" { // a whole-TPA login: the handler's own TPA check is the boundary
@@ -186,8 +225,11 @@ func tpaScopedDecision(l tpaLogin, method, rel string) (allowed bool, check, id 
 
 // tpaLoginOf reads the login's relation to its TPA. found=false: not linked to one.
 func (s *server) tpaLoginOf(ctx context.Context, tenant, sub string) (l tpaLogin, found bool, err error) {
-	err = s.db.QueryRow(ctx, `SELECT tpa_id::text, coalesce(client_id::text,''), coalesce(group_id::text,''), team_role FROM public.tpa_users WHERE tenant=$1 AND user_sub=$2`,
-		tenant, sub).Scan(&l.TPAID, &l.ClientID, &l.GroupID, &l.Role)
+	var ids string
+	err = s.db.QueryRow(ctx, `SELECT tpa_id::text, coalesce(client_id::text,''), coalesce(group_id::text,''), team_role,
+		coalesce(array_to_string(client_ids, ','),'') FROM public.tpa_users WHERE tenant=$1 AND user_sub=$2`,
+		tenant, sub).Scan(&l.TPAID, &l.ClientID, &l.GroupID, &l.Role, &ids)
+	l.ClientIDs = splitIDs(ids)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return l, false, nil
 	}
@@ -252,13 +294,13 @@ func (s *server) tpaScopeGuard(w http.ResponseWriter, r *http.Request, p princip
 		return true
 	}
 	s.logAudit(r.Context(), tenant, "", "ACCESS_DENIED", map[string]any{"org": "tpa:" + l.TPAID, "by": p.Subject,
-		"method": r.Method, "path": rel, "reason": reason, "client_id": l.ClientID, "group_id": l.GroupID, "team_role": l.Role})
+		"method": r.Method, "path": rel, "reason": reason, "client_id": l.ClientID, "group_id": l.GroupID, "client_ids": l.ClientIDs, "team_role": l.Role})
 	http.Error(w, body, status)
 	return false
 }
 
 // tpaClientFilter is the scope key a list is narrowed to (use it with scopeSQL): a client login's own client, whatever
-// it asks for; a group login's group, or the ?client_id= it chose inside that group; otherwise the ?client_id= the
+// it asks for; a group (or client list) login's group or list, or the ?client_id= it chose inside it; otherwise the ?client_id= the
 // caller chose, once it is known to be a client of this TPA. ok=false: not one of the clients the login may see.
 func (s *server) tpaClientFilter(r *http.Request, tenant string, org *tpaOrg) (string, bool) {
 	return s.scopedClientParam(r, tenant, org.ID, org.Scope())
@@ -266,7 +308,7 @@ func (s *server) tpaClientFilter(r *http.Request, tenant string, org *tpaOrg) (s
 
 // scopedClientParam narrows a login's scope key by ?client_id=, which must be inside it.
 func (s *server) scopedClientParam(r *http.Request, tenant, tpaID, key string) (string, bool) {
-	if key != "" && !strings.HasPrefix(key, groupScopePrefix) {
+	if key != "" && !severalClientsKey(key) {
 		return key, true
 	}
 	id, ok := s.tpaClientParam(r, tenant, tpaID)

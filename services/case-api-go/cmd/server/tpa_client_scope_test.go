@@ -150,3 +150,51 @@ func TestTPAScopeKey(t *testing.T) {
 		t.Errorf("a quote must not reach the query: %s", q)
 	}
 }
+
+func TestTPAClientListScope(t *testing.T) {
+	const id = "11111111-1111-1111-1111-111111111111"
+	several := tpaLogin{TPAID: "t", ClientIDs: []string{"c1", "c2"}, Role: "ADMIN"}
+	if k := several.scope(); k != "clients:c1,c2" {
+		t.Fatalf("client-list key %q", k)
+	}
+	if k := scopeKey("", "", []string{"c1"}); k != "c1" {
+		t.Errorf("a one-client list is that client's key, got %q", k)
+	}
+	if !several.restricted() || !severalClientsKey(several.scope()) || severalClientsKey("c1") {
+		t.Error("a client-list login is restricted and covers several clients; a client key does not")
+	}
+	s := &server{}
+	for _, x := range []struct {
+		client string
+		in     bool
+	}{{"c1", true}, {"c2", true}, {"c3", false}, {"", false}, {"c1,c2", false}} {
+		if got := s.clientInScope(nil, "fl", several.scope(), x.client); got != x.in {
+			t.Errorf("clientInScope(%q) = %v, want %v", x.client, got, x.in)
+		}
+	}
+	for _, x := range []struct {
+		name         string
+		method, path string
+		allowed      bool
+		check        string
+	}{
+		{"lists open", "GET", "/tpa/clients", true, ""},
+		{"dispute checked", "GET", "/cases/" + id, true, "case"},
+		{"client path checked", "PUT", "/tpa/clients/" + id + "/profile", true, "client"},
+		{"adds people", "POST", "/tpa/team", true, ""},
+		{"cannot add clients", "POST", "/tpa/clients", false, ""},
+		{"cannot move clients between groups", "PUT", "/tpa/clients/" + id + "/group", false, ""},
+		{"bulk filing closed", "POST", "/tpa/disputes/bulk", false, ""},
+	} {
+		allowed, check, _ := tpaScopedDecision(several, x.method, x.path)
+		if allowed != x.allowed || (allowed && check != x.check) {
+			t.Errorf("%s: got allowed=%v check=%q, want %v %q", x.name, allowed, check, x.allowed, x.check)
+		}
+	}
+	if q := tpaScopeSQL("o.client_id", "$2"); !strings.Contains(q, "string_to_array(substr($2::text, 9), ',')") {
+		t.Errorf("the client-list clause is missing: %s", q)
+	}
+	if strings.Contains(tpaScopeSQL("o.client_id", "$2")+teamInScopeSQL("u", "$2"), "%") {
+		t.Error("scope SQL goes inside fmt.Sprintf formats: it must not hold a '%'")
+	}
+}

@@ -273,6 +273,8 @@ var apiCurated = func() map[string]apiDoc {
 				"`tab` says where in the portal's health plan area each one is handled.",
 			Response: []map[string]any{{"ref": "resp:e57f…", "kind": "RESPONSE_DUE", "label": "Your response is due — FL26-001304", "due": "2027-01-12",
 				"case_id": "e57f…", "case_number": "FL26-001304", "detail": "Add your documents and submit your response in Disputes against us; with no response by this date, a default determination follows", "tab": "against"}}},
+		"GET /hp/tasks":                  {Summary: "Your plan's tasks", Description: "status=open (default; soonest due first, with overdue marked) or done (the last 180 days, newest first), with the dispute each is about, if any."},
+		"POST /hp/tasks/{taskId}/reopen": {Summary: "Reopen a task", Description: "Puts a done task back on the open list."},
 		"POST /hp/tasks": {Summary: "Add a task for your plan", Description: "Shared by everyone at your plan; it shows on GET /hp/calendar.",
 			Body:   &apiBody{Properties: map[string]any{"subject": docStr("Up to 300 characters."), "due_date": docStr("YYYY-MM-DD."), "case_id": docStr("A dispute your plan answers or filed (optional).")}, Required: []string{"subject", "due_date"}},
 			Status: "201", Response: map[string]any{"id": "3c9e…"}},
