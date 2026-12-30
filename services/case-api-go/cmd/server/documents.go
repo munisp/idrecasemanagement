@@ -478,6 +478,14 @@ func (s *server) listDocuments(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
+	rows.Close()
+	// "from": which side sent each document (TPA, HEALTH_PLAN, PROVIDER, OFFICE, or "" when it can't be told).
+	if len(out) > 0 {
+		sides := s.caseSidesFor(r.Context(), tenant, caseID)
+		for _, d := range out {
+			d["from"] = docFromSide(d["uploaded_by"].(string), d["filename"].(string), sides)
+		}
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
