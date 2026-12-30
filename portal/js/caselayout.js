@@ -214,6 +214,17 @@ const CaseLayout = (() => {
     if (WHO_KIND[b]) return chip(WHO_KIND[b], b);
     return `${chip("Staff", "staff")} ${esc(b)}`;
   }
+  // Which side sent a document, from the server's "from" (TPA, HEALTH_PLAN, PROVIDER, OFFICE). When it can't be
+  // told (an e-mail or secure link from someone outside the case) the uploader tag says what is known.
+  const FROM = { TPA: ["TPA", "tpa"], HEALTH_PLAN: ["Health plan", "health-plan"], PROVIDER: ["Provider", "provider"] };
+  function fromCell(d) {
+    const b = String(d.uploaded_by || ""), f = d.from || "";
+    const rest = b.includes(":") ? b.slice(b.indexOf(":") + 1) : (UUID.test(b) || ["system", "auto"].includes(b) ? "" : b);
+    const detail = rest && !UUID.test(rest) && !b.startsWith("lettergen:") && !b.startsWith("sharebox:") ? `<div class="muted">${esc(rest)}</div>` : "";
+    if (f === "OFFICE") return `<span class="chip who-staff">${esc(window.APP_BRAND || "Review office")}</span>${detail}`;
+    if (FROM[f]) return `<span class="chip who-${FROM[f][1]}">${FROM[f][0]}</span>${detail}`;
+    return who(b);
+  }
   const size = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB");
   function documents(id, docs) {
     const mayMove = Auth.can("CASE_MANAGER", "FEDERAL_ADMIN", "PLATFORM_ADMIN");
@@ -234,7 +245,8 @@ const CaseLayout = (() => {
     const rows = (items) => items.map((d) => `<tr>
       <td><a href="javascript:void(0)" onclick="Views.previewCaseDoc('${id}','${d.doc_id}', this.dataset.name)" data-name="${esc(d.filename || "")}" class="doc-name" title="View it here">${d.sealed ? "🔒 " : ""}${esc(d.filename || d.doc_id.slice(0, 8) + "…")}</a>${(d.version || 1) > 1 ? ` <span class="badge">v${d.version}</span>` : ""}
         <div class="muted">${esc((d.content_type || "").split("/").pop().toUpperCase())} · ${size(d.size_bytes || 0)}${d.scan_status && d.scan_status !== "CLEAN" ? ` · <span class="badge warn">${esc(sentence(d.scan_status))}</span>` : ""}</div></td>
-      <td>${who(d.uploaded_by)}<div class="muted">${fmtDate(d.uploaded_at)}</div></td>
+      <td>${fromCell(d)}</td>
+      <td>${fmtDate(d.uploaded_at)}</td>
       <td>${analysis(d)}</td>
       <td class="doc-acts"><a href="javascript:void(0)" onclick="Views.downloadDoc('${id}','${d.doc_id}')">Download</a>
         ${mayShare && !d.sealed ? ` · <a href="javascript:void(0)" onclick="Views.shareDocs('${id}','${d.doc_id}')">Share</a>` : ""}
@@ -257,7 +269,7 @@ const CaseLayout = (() => {
         <label><input type="checkbox" name="sealed" /> Sealed — encrypted, hidden until lawful reveal</label>
         <button>Upload</button></form>
       ${docs.length ? Object.entries(byFolder).map(([folder, items]) => `<details class="doc-folder-sec" open><summary>${esc(folderName(folder))} <span class="muted">${items.length}</span></summary>
-        <table class="doc-table" data-nosearch><thead><tr><th>Document</th><th>Added</th><th>Recognised as</th><th></th></tr></thead><tbody>${rows(items)}</tbody></table></details>`).join("")
+        <table class="doc-table" data-nosearch><thead><tr><th>Document</th><th>From</th><th>Added</th><th>Recognised as</th><th></th></tr></thead><tbody>${rows(items)}</tbody></table></details>`).join("")
         : `<p class="muted">No documents yet.</p>`}
       ${mayShare && docs.length ? `<details class="doc-folder-sec" id="case-share-sec" ontoggle="this.open && ShareViews.linksBox('${id}', document.getElementById('case-share-list'))"><summary>Shared by secure link</summary><div id="case-share-list"></div></details>` : ""}
     </section>`;
