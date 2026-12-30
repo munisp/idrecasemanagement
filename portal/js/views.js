@@ -3003,6 +3003,30 @@ const Views = (() => {
     if (added) { UI.toast(`${added} document${added === 1 ? "" : "s"} added`); App.rerender(); }
     if (bad.length) { if (added) setTimeout(() => UI.toast(bad.join("; "), { kind: "warn", duration: 9000 }), 300); else msg.innerHTML = `<span class="error">${esc(bad.join("; "))}</span>`; }
   }
+  // Which side a dispute document came from, for the parties' document list.
+  function docFrom(x) {
+    const by = x.uploaded_by || "", name = x.filename || "";
+    if (by.startsWith("respondent:") || /^Responding party rebuttal as submitted /.test(name)) return "Responding party";
+    if (/^Filing packet as filed /.test(name)) return "Filing party";
+    if (/^(tpa|filer|health-plan|plan|hp|auto)(:|$)/.test(by)) return "Filing party";
+    if (/^(requested|sharebox|email)(:|$)/.test(by)) return "Sent on request";
+    return "Review office";
+  }
+  // The responding party's answer, as the other side sees it: who answered and when, its note, and its rebuttal
+  // form as submitted (one of the documents).
+  function filerResponseCard(c, docs, id) {
+    const r = c.response;
+    if (!r) return "";
+    const who = esc(r.respondent || (r.side === "PROVIDER" ? "The provider" : "The health plan"));
+    const rec = docs.find((x) => /^Responding party rebuttal as submitted /.test(x.filename || ""));
+    const what = r.response_status === "OPT_OUT_REQUESTED" ? `${who} asked to opt out of this dispute${r.responded_at ? ` on ${fmtDate(r.responded_at)}` : ""}. The attorney decides.`
+      : `${who} sent its response${r.responded_at ? ` on ${fmtDate(r.responded_at)}` : ""}.`;
+    return `<div class="card"><h2>The other side's response</h2><p>${what}</p>
+      ${r.note ? `<blockquote class="rsp-note">${esc(r.note)}</blockquote>` : ""}
+      ${rec ? `<p><a href="javascript:void(0)" onclick="Views.previewCaseDoc('${id}','${rec.doc_id}', this.dataset.name)" data-name="${esc(rec.filename)}">View its rebuttal form</a>
+        · <a href="javascript:void(0)" onclick="Views.downloadDoc('${id}','${rec.doc_id}')">download</a></p>` : ""}
+      <p class="muted">Its response documents are listed under Documents below.</p></div>`;
+  }
   async function filerCase(id) {
     const kind = can("TPA") ? "tpa" : can("HEALTH_PLAN") ? "hp" : ""; // an invited party pays and answers elsewhere
     if (kind) {
@@ -3021,12 +3045,13 @@ const Views = (() => {
       <p class="muted">Filed for ${esc(d.initiating_party || "your client")} · opened ${fmtDate(c.opened_at)}</p>
       <div id="filer-docreq-${id}"></div>
       ${kind ? `<div class="card"><h2>Dispute details</h2><div id="filer-summary-${id}"><p class="muted">Loading…</p></div></div>` : ""}
+      ${filerResponseCard(c, list, id)}
       ${c.lock === "AWAITING_PAYMENT" ? `<div class="case-lock" role="status"><b>Awaiting payment.</b> The review starts once the initial fee is paid.
         <span id="filer-fee-${id}"></span></div>` : ""}
       ${clocks.length ? `<div class="sla-cluster">` + clocks.map((cl) => `<div class="sla-card"><span class="sla ${cl.state}" style="font-size:16px">${clockChip(cl)}</span>
         <span class="lbl">${esc(cl.label)}</span><span class="cite">due ${esc(cl.due)}</span>${cl.due && cl.state !== "closed" && cl.state !== "paused" ? countdown(cl.due) : ""}</div>`).join("") + `</div>` : ""}
-      <div class="card"><h2>Documents</h2>${list.length && (can("TPA") || can("HEALTH_PLAN")) ? `<p><button class="mini secondary" onclick="Views.orgDocsDownload('${can("TPA") ? "tpa" : "hp"}', {case_id: '${id}'}, this)">Download all documents</button></p>` : ""}${list.length ? `<table><thead><tr><th>File</th><th>Type</th><th>Received</th><th></th></tr></thead><tbody>` +
-        list.map((x) => `<tr><td>${esc(x.filename || x.name || "document")}</td><td>${esc(x.doc_type || "")}</td><td>${fmtDate(x.uploaded_at || x.created_at)}</td>
+      <div class="card"><h2>Documents</h2>${list.length && (can("TPA") || can("HEALTH_PLAN")) ? `<p><button class="mini secondary" onclick="Views.orgDocsDownload('${can("TPA") ? "tpa" : "hp"}', {case_id: '${id}'}, this)">Download all documents</button></p>` : ""}${list.length ? `<table><thead><tr><th>File</th><th>From</th><th>Type</th><th>Received</th><th></th></tr></thead><tbody>` +
+        list.map((x) => `<tr><td>${esc(x.filename || x.name || "document")}</td><td>${docFrom(x)}</td><td>${esc(x.doc_type || "")}</td><td>${fmtDate(x.uploaded_at || x.created_at)}</td>
           <td><a href="javascript:void(0)" onclick="Views.previewCaseDoc('${id}','${x.doc_id}', this.dataset.name)" data-name="${esc(x.filename || "")}">view</a> ·
             <a href="javascript:void(0)" onclick="Views.downloadDoc('${id}','${x.doc_id}')">download</a></td></tr>`).join("") + `</tbody></table>`
         : `<p class="muted">${kind ? "No documents yet." : "No documents yet. Use the upload link in your email to send the claim documents."}</p>`}

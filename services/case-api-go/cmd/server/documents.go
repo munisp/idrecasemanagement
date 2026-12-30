@@ -418,8 +418,17 @@ func (s *server) outsideDocFilter(r *http.Request, tenant string) string {
 		sent = fmt.Sprintf(`d.id IN (SELECT pd.doc_id FROM public.party_documents pd WHERE pd.tenant='%s' AND pd.org IN (%s))`,
 			sanitizeTenant(tenant), strings.Join(orgs, ","))
 	}
-	return " AND NOT " + internalDocSQL + " AND (NOT " + officeDocSQL + " OR " + sent + ")"
+	return " AND NOT " + internalDocSQL + " AND (NOT " + officeDocSQL + " OR " + sent + " OR " + sharedRecordSQL + ")"
 }
+
+// sharedRecordSQL matches the two records both sides of a dispute see (alias d): the filing packet as filed and the
+// responding party's rebuttal form as submitted. The office keeps them as generated PDFs, so they would otherwise
+// count as its own papers. (No "%" in it: it is spliced into fmt format strings.)
+const sharedRecordSQL = `(starts_with(coalesce(d.uploaded_by,''), 'lettergen:') AND (starts_with(coalesce(d.filename,''), 'Filing packet as filed ')
+	OR starts_with(coalesce(d.filename,''), 'Responding party rebuttal as submitted ')))`
+
+// rebuttalRecordSQL: the responding party's rebuttal record alone (alias d).
+const rebuttalRecordSQL = `(starts_with(coalesce(d.uploaded_by,''), 'lettergen:') AND starts_with(coalesce(d.filename,''), 'Responding party rebuttal as submitted '))`
 
 // internalDocSQL matches documents only the office sees (alias d): the platform's own working papers, such as the
 // Eligibility Checklist filed with each review (it carries the verdict, the evidence and the reviewer's notes).
