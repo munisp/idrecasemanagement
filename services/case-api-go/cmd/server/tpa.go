@@ -533,10 +533,9 @@ func (s *server) tpaSetClientStatus(w http.ResponseWriter, r *http.Request) {
 // tpaIntake files a dispute on behalf of an initiating party. Uses the
 // standard gated intake (payment link + upload link go to the TPA contact);
 // the case_origin row ties the dispute to both the TPA and the client.
+// No "I am human" check here (2026-12-30): the TPA is signed in, which is proof enough; the check stays on the
+// public forms.
 func (s *server) tpaIntake(w http.ResponseWriter, r *http.Request) {
-	if !portalTurnstilePassed(w, r) { // "I am human" on the portal filing forms, not for API keys (turnstile.go)
-		return
-	}
 	p := r.Context().Value(ctxPrincipal{}).(principal)
 	if !hasAnyRole(p, "TPA", "CASE_MANAGER", "PM", "FEDERAL_ADMIN", "PLATFORM_ADMIN") {
 		http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
