@@ -2,6 +2,10 @@
 // officer naming the staff who may act for it on Florida claim disputes (HaloMD's is the model). Kept on the TPA's
 // profile like a client's letter of authorization (tpa_client_letter.go), and attached to every dispute the TPA files,
 // where document analysis reads the people it names (doc-intel aor_docs.py) for the Admin's AOR check.
+//
+// A client can have its own staff letter too (2026-12-30; scripts/tpa_client_staff_letters.sql): the staff who may act
+// for the TPA on that client's disputes. A dispute filed for the client carries the client's letter in place of the
+// TPA's own; a client with none falls back to the TPA's. Same handlers, under /tpa/clients/{clientId}/staff-letter.
 package main
 
 import (
@@ -15,25 +19,36 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// tpaStaffLetterOrg: the caller's TPA; changing the letter is for its administrators.
-func (s *server) tpaStaffLetterOrg(w http.ResponseWriter, r *http.Request, change bool) (*tpaOrg, string, bool) {
+// tpaStaffLetterOrg: the caller's TPA, and the client whose letter it is ("" = the TPA's own: the routes without
+// {clientId}); changing a letter is for administrators. A limited login only reaches the client routes, and only for
+// its own clients (tpaScopeGuard checks the client); the client must be one of the TPA's either way.
+func (s *server) tpaStaffLetterOrg(w http.ResponseWriter, r *http.Request, change bool) (*tpaOrg, string, string, bool) {
 	tenant := r.Context().Value(ctxTenant{}).(string)
 	org, err := s.tpaForPrincipal(r, tenant)
 	if err != nil {
 		http.Error(w, `{"error":"`+jsonSafe(err.Error())+`"}`, http.StatusNotFound)
-		return nil, "", false
+		return nil, "", "", false
+	}
+	clientID := chi.URLParam(r, "clientId")
+	if clientID != "" && (!s.tpaHasClient(r, tenant, org.ID, clientID) || !s.clientInScope(r.Context(), tenant, org.Scope(), clientID)) {
+		http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
+		return nil, "", "", false
 	}
 	p := r.Context().Value(ctxPrincipal{}).(principal)
 	if change && org.TeamRole != "ADMIN" && !hasAnyRole(p, "FEDERAL_ADMIN", "PLATFORM_ADMIN") {
-		http.Error(w, `{"error":"forbidden: your organization's administrators keep the staff authorization letter"}`, http.StatusForbidden)
-		return nil, "", false
+		http.Error(w, `{"error":"forbidden: your organization's administrators keep the staff authorization letters"}`, http.StatusForbidden)
+		return nil, "", "", false
 	}
-	return org, tenant, true
+	return org, tenant, clientID, true
 }
 
-// tpaStaffLetterUpload: POST /tpa/staff-letter (multipart "file", a PDF). Replaces the current letter.
+// staffLetterWhose: the SQL condition for whose letter it is ($3: the client id, "" = the TPA's own).
+const staffLetterWhose = `client_id IS NOT DISTINCT FROM nullif($3,'')::uuid`
+
+// tpaStaffLetterUpload: POST /tpa/staff-letter, or /tpa/clients/{clientId}/staff-letter (multipart "file", a PDF).
+// Replaces the current letter.
 func (s *server) tpaStaffLetterUpload(w http.ResponseWriter, r *http.Request) {
-	org, tenant, ok := s.tpaStaffLetterOrg(w, r, true)
+	org, tenant, clientID, ok := s.tpaStaffLetterOrg(w, r, true)
 	if !ok {
 		return
 	}
@@ -89,31 +104,31 @@ func (s *server) tpaStaffLetterUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	if _, err := tx.Exec(r.Context(), `UPDATE public.tpa_staff_letters SET ended_at=now(), ended_by=$3 WHERE tenant=$1 AND tpa_id::text=$2 AND ended_at IS NULL`,
-		tenant, org.ID, by); err != nil {
+	if _, err := tx.Exec(r.Context(), `UPDATE public.tpa_staff_letters SET ended_at=now(), ended_by=$4 WHERE tenant=$1 AND tpa_id::text=$2 AND `+staffLetterWhose+` AND ended_at IS NULL`,
+		tenant, org.ID, clientID, by); err != nil {
 		http.Error(w, `{"error":"db"}`, http.StatusInternalServerError)
 		return
 	}
-	if _, err := tx.Exec(r.Context(), `INSERT INTO public.tpa_staff_letters (id, tenant, tpa_id, object_key, filename, content_type, size_bytes, uploaded_by)
-		VALUES ($1,$2,$3::uuid,$4,$5,'application/pdf',$6,$7)`, id, tenant, org.ID, key, hdr.Filename, len(raw), by); err != nil || tx.Commit(r.Context()) != nil {
+	if _, err := tx.Exec(r.Context(), `INSERT INTO public.tpa_staff_letters (id, tenant, tpa_id, object_key, filename, content_type, size_bytes, uploaded_by, client_id)
+		VALUES ($1,$2,$3::uuid,$4,$5,'application/pdf',$6,$7,nullif($8,'')::uuid)`, id, tenant, org.ID, key, hdr.Filename, len(raw), by, clientID); err != nil || tx.Commit(r.Context()) != nil {
 		http.Error(w, `{"error":"db"}`, http.StatusInternalServerError)
 		return
 	}
-	s.logAudit(r.Context(), tenant, "", "TPA_STAFF_LETTER_ADDED", map[string]any{"org": "tpa:" + org.ID, "filename": hdr.Filename, "by": by})
+	s.logAudit(r.Context(), tenant, "", "TPA_STAFF_LETTER_ADDED", map[string]any{"org": "tpa:" + org.ID, "client_id": clientID, "filename": hdr.Filename, "by": by})
 	writeJSON(w, http.StatusCreated, map[string]any{"letter_id": id, "filename": hdr.Filename})
 }
 
-// tpaStaffLetterGet: GET /tpa/staff-letter -- the current letter's details ({"letter": null} when none), or with
-// ?file=1 the PDF itself.
+// tpaStaffLetterGet: GET /tpa/staff-letter, or /tpa/clients/{clientId}/staff-letter -- the current letter's details
+// ({"letter": null} when none), or with ?file=1 the PDF itself.
 func (s *server) tpaStaffLetterGet(w http.ResponseWriter, r *http.Request) {
-	org, tenant, ok := s.tpaStaffLetterOrg(w, r, false)
+	org, tenant, clientID, ok := s.tpaStaffLetterOrg(w, r, false)
 	if !ok {
 		return
 	}
 	var key, name, by string
 	var at any
-	if s.db.QueryRow(r.Context(), `SELECT object_key, filename, uploaded_by, uploaded_at FROM public.tpa_staff_letters WHERE tenant=$1 AND tpa_id::text=$2 AND ended_at IS NULL`,
-		tenant, org.ID).Scan(&key, &name, &by, &at) != nil {
+	if s.db.QueryRow(r.Context(), `SELECT object_key, filename, uploaded_by, uploaded_at FROM public.tpa_staff_letters WHERE tenant=$1 AND tpa_id::text=$2 AND `+staffLetterWhose+` AND ended_at IS NULL`,
+		tenant, org.ID, clientID).Scan(&key, &name, &by, &at) != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"letter": nil})
 		return
 	}
@@ -138,25 +153,30 @@ func (s *server) tpaStaffLetterGet(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(pt)
 }
 
-// tpaStaffLetterRemove: DELETE /tpa/staff-letter -- the letter no longer applies (kept as history).
+// tpaStaffLetterRemove: DELETE /tpa/staff-letter, or /tpa/clients/{clientId}/staff-letter -- the letter no longer
+// applies (kept as history). A client without its own letter goes back to the TPA's.
 func (s *server) tpaStaffLetterRemove(w http.ResponseWriter, r *http.Request) {
-	org, tenant, ok := s.tpaStaffLetterOrg(w, r, true)
+	org, tenant, clientID, ok := s.tpaStaffLetterOrg(w, r, true)
 	if !ok {
 		return
 	}
 	by := uploaderName(r)
-	_, _ = s.db.Exec(r.Context(), `UPDATE public.tpa_staff_letters SET ended_at=now(), ended_by=$3 WHERE tenant=$1 AND tpa_id::text=$2 AND ended_at IS NULL`, tenant, org.ID, by)
-	s.logAudit(r.Context(), tenant, "", "TPA_STAFF_LETTER_REMOVED", map[string]any{"org": "tpa:" + org.ID, "by": by})
+	_, _ = s.db.Exec(r.Context(), `UPDATE public.tpa_staff_letters SET ended_at=now(), ended_by=$4 WHERE tenant=$1 AND tpa_id::text=$2 AND `+staffLetterWhose+` AND ended_at IS NULL`,
+		tenant, org.ID, clientID, by)
+	s.logAudit(r.Context(), tenant, "", "TPA_STAFF_LETTER_REMOVED", map[string]any{"org": "tpa:" + org.ID, "client_id": clientID, "by": by})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-// attachStaffLetter: the TPA's current staff authorization letter onto a dispute it filed (same stored object; the
-// case's documents row is what doc-intel reads it from).
-func (s *server) attachStaffLetter(r *http.Request, tenant, tpaID, caseID, uploadedBy string) {
+// attachStaffLetter: the current staff authorization letter onto a dispute the TPA filed for a client -- the
+// client's own letter when it has one, otherwise the TPA's (same stored object; the case's documents row is what
+// doc-intel reads it from).
+func (s *server) attachStaffLetter(r *http.Request, tenant, tpaID, clientID, caseID, uploadedBy string) {
 	var key, name string
 	var size int64
-	if s.db.QueryRow(r.Context(), `SELECT object_key, filename, size_bytes FROM public.tpa_staff_letters WHERE tenant=$1 AND tpa_id::text=$2 AND ended_at IS NULL`,
-		tenant, tpaID).Scan(&key, &name, &size) != nil {
+	var forClient bool
+	if s.db.QueryRow(r.Context(), `SELECT object_key, filename, size_bytes, client_id IS NOT NULL FROM public.tpa_staff_letters
+		WHERE tenant=$1 AND tpa_id::text=$2 AND ended_at IS NULL AND (client_id IS NULL OR client_id::text=$3)
+		ORDER BY client_id IS NULL LIMIT 1`, tenant, tpaID, clientID).Scan(&key, &name, &size, &forClient) != nil {
 		return
 	}
 	docID := newUUID()
@@ -168,7 +188,11 @@ func (s *server) attachStaffLetter(r *http.Request, tenant, tpaID, caseID, uploa
 	}
 	s.publish(r.Context(), tenant, "documents", map[string]any{"type": "doc.uploaded", "tenant": tenant, "case_id": caseID,
 		"doc_id": docID, "object_key": key, "content_type": "application/pdf", "sealed": false})
-	s.logActivity(r.Context(), tenant, caseID, "DOCUMENTS_ATTACHED", "The TPA's staff authorization letter was attached from its profile")
+	from := "The TPA's staff authorization letter was attached from its profile"
+	if forClient {
+		from = "The client's staff authorization letter was attached from the TPA's profile"
+	}
+	s.logActivity(r.Context(), tenant, caseID, "DOCUMENTS_ATTACHED", from)
 }
 
 // aorCheck: GET /cases/{caseId}/aor-check -- what the case's AOR / staff authorization letters say (doc-intel's

@@ -136,9 +136,9 @@ func (s *server) tpaTeamAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		FullName string `json:"full_name"`
-		Email    string `json:"email"`
-		TeamRole string `json:"team_role"`
+		FullName  string   `json:"full_name"`
+		Email     string   `json:"email"`
+		TeamRole  string   `json:"team_role"`
 		ClientID  string   `json:"client_id"`  // limit the login to this client; "" = the whole TPA
 		ClientIDs []string `json:"client_ids"` // or to these clients (one or more)
 		GroupID   string   `json:"group_id"`   // or to this provider group: every client in it

@@ -490,9 +490,11 @@ func (s *server) tpaListClients(w http.ResponseWriter, r *http.Request) {
 		SELECT c.id, c.party_name, c.party_type, c.contact_email, c.status, c.created_at,
 		       (SELECT count(*) FROM public.case_origin o WHERE o.client_id=c.id) AS case_count,
 		       coalesce(c.group_id::text,'') AS group_id, coalesce(g.name,'') AS group_name,
-		       coalesce(l.filename,'') AS auth_letter, coalesce(l.uploaded_at::text,'') AS auth_letter_at
+		       coalesce(l.filename,'') AS auth_letter, coalesce(l.uploaded_at::text,'') AS auth_letter_at,
+		       coalesce(sl.filename,'') AS staff_letter, coalesce(sl.uploaded_at::text,'') AS staff_letter_at
 		FROM public.tpa_clients c LEFT JOIN public.tpa_provider_groups g ON g.id=c.group_id
 		LEFT JOIN public.tpa_client_letters l ON l.tenant=c.tenant AND l.client_id=c.id AND l.ended_at IS NULL
+		LEFT JOIN public.tpa_staff_letters sl ON sl.tenant=c.tenant AND sl.tpa_id=c.tpa_id AND sl.client_id=c.id AND sl.ended_at IS NULL
 		WHERE c.tenant=$1 AND c.tpa_id=$2 AND `+tpaScopeSQL("c.id", "$3")+` ORDER BY lower(coalesce(g.name,'~')), c.party_name`, tenant, org.ID, clientID)
 	writeJSON(w, http.StatusOK, map[string]any{"clients": rows})
 }
@@ -871,7 +873,7 @@ func (s *server) fileTPADisputeOpt(r *http.Request, tenant string, org *tpaOrg, 
 		s.attachPackageDocsToCase(r, tenant, onboardingKinds["tpa"], packageID, caseID, "tpa:"+org.Name)
 	}
 	s.attachClientLetter(r, tenant, clientID, caseID, "tpa:"+org.Name)
-	s.attachStaffLetter(r, tenant, org.ID, caseID, "tpa:"+org.Name) // who at the TPA may act for it
+	s.attachStaffLetter(r, tenant, org.ID, clientID, caseID, "tpa:"+org.Name) // who at the TPA may act for it, for this client
 	// The person at the TPA who filed it, by the full name on their team record (a login name never matches the
 	// names on a letter), for the AOR check against the letter's named staff (aorCheck).
 	filer := uploaderName(r)
