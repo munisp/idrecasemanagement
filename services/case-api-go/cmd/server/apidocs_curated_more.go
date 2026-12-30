@@ -166,6 +166,8 @@ func init() {
 		"GET /tpa/staff-letter":                               {Summary: "Your staff authorization letter", Description: "The current letter's details (`{\"letter\": null}` when none); `?file=1` for the PDF.", Query: []apiParam{{Name: "file", Description: "1 for the PDF itself."}}},
 		"POST /tpa/staff-letter":                              {Summary: "Upload your staff authorization letter", Description: "Replaces the current letter.", Body: docPDFBody, Status: "201"},
 		"DELETE /tpa/staff-letter":                            {Summary: "Remove your staff authorization letter", Description: "Kept as history."},
+		"GET /tpa/tasks":                                      {Summary: "Your organization's tasks", Description: "status=open (default; soonest due first, with overdue marked) or done (the last 180 days, newest first). Each has who added it and the dispute it is about, if any."},
+		"POST /tpa/tasks/{taskId}/reopen":                     {Summary: "Reopen a task", Description: "Puts a done task back on the open list."},
 		"POST /tpa/tasks": {Summary: "Add a task for your organization",
 			Body: &apiBody{Properties: map[string]any{"subject": docStr("Up to 300 characters."), "due_date": docStr("YYYY-MM-DD."), "case_id": docStr("A dispute you filed (optional).")}, Required: []string{"subject"}}, Status: "201"},
 		"POST /tpa/tasks/{taskId}/done": {Summary: "Mark a task done"},
