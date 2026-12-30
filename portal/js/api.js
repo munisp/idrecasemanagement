@@ -781,6 +781,8 @@ const Api = (() => {
       hpTaskCreate: (body) => req("POST", `${t()}/hp/tasks`, body),
       hpTaskDone: (id) => req("POST", `${t()}/hp/tasks/${id}/done`),
       tpaTaskDone: (id) => req("POST", `${t()}/tpa/tasks/${id}/done`),
+      orgTasks: (kind, status) => req("GET", `${t()}/${kind === "hp" ? "hp" : "tpa"}/tasks?status=${encodeURIComponent(status || "open")}`),
+      orgTaskReopen: (kind, id) => req("POST", `${t()}/${kind === "hp" ? "hp" : "tpa"}/tasks/${id}/reopen`),
       tpaSavedMethods: (clientId) => req("GET", `${t()}/tpa/payment-methods` + (clientId ? `?client_id=${encodeURIComponent(clientId)}` : "")),
       tpaMethodSetup: (clientId, label) => req("POST", `${t()}/tpa/payment-methods/setup`, { client_id: clientId || "", label: label || "" }),
       tpaMethodSetupConfirm: (sessionId) => req("POST", `${t()}/tpa/payment-methods/setup/${encodeURIComponent(sessionId)}/confirm`),

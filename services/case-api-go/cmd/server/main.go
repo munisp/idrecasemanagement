@@ -993,6 +993,8 @@ func main() {
 		r.Delete("/tpa/payment-methods/{methodId}", s.tpaSavedMethodRemove)
 		r.Post("/tpa/fees/options", s.tpaFeeOptions)
 		r.Post("/tpa/tasks", s.tpaTaskCreate)
+		r.Get("/tpa/tasks", s.tpaTaskList) // the Tasks tab (org_tasks.go)
+		r.Post("/tpa/tasks/{taskId}/reopen", s.tpaTaskReopen)
 		r.Post("/tpa/tasks/{taskId}/done", s.tpaTaskDone)
 		r.Get("/tpa/fees/runs/{runId}", s.tpaFeeRun)
 		r.Get("/tpa/audit", s.orgAuditLog("tpa")) // the TPA's own audit trail (orgaudit.go)
@@ -1042,6 +1044,8 @@ func main() {
 		r.Post("/hp/claim", s.claimHealthPlan)
 		r.Get("/hp/calendar", s.hpCalendar) // the plan's deadlines and tasks (hp_calendar.go)
 		r.Post("/hp/tasks", s.hpTaskCreate) // a task for the whole plan
+		r.Get("/hp/tasks", s.hpTaskList)    // the Tasks tab (org_tasks.go)
+		r.Post("/hp/tasks/{taskId}/reopen", s.hpTaskReopen)
 		r.Post("/hp/tasks/{taskId}/done", s.hpTaskDone)
 		r.Post("/hp/unlink", s.hpUnlink) // staff: stop acting for a plan
 		// The other side of disputes (respondents.go): a plan answers the

@@ -9986,7 +9986,7 @@ const Views = (() => {
       <div id="tpa-org"></div>
       <div id="tpa-client-kpis"></div>
       <div class="rpt-tabs" role="tablist" id="tpa-tabs">
-        ${tab("disputes", "Disputes", true)}${tab("clients", "Clients", true)}${tab("groups", "Provider groups", true)}${tab("file", "File a dispute", true)}${tab("drafts", "Drafts", true)}${tab("bulk", "Bulk filing", true)}${tab("team", "Team", true)}${tab("paymethods", "Payment methods", true)}${tab("docreq", "Document requests", true)}${tab("finance", "Finance", true)}${tab("audit", "Audit log", true)}
+        ${tab("disputes", "Disputes", true)}${tab("clients", "Clients", true)}${tab("groups", "Provider groups", true)}${tab("file", "File a dispute", true)}${tab("drafts", "Drafts", true)}${tab("bulk", "Bulk filing", true)}${tab("team", "Team", true)}${tab("paymethods", "Payment methods", true)}${tab("docreq", "Document requests", true)}${tab("tasks", "Tasks", true)}${tab("finance", "Finance", true)}${tab("audit", "Audit log", true)}
         ${staff ? tab("oversight", "All TPAs", false) + (onb ? tab("reviews", "Documents to review", false) : "") : ""}
       </div>
       ${onb ? `<div class="card tpa-pkg" id="tpa-pkg-card" style="display:none"><div class="tpa-pkg-head"><h2>Documents for one dispute</h2>
@@ -10129,6 +10129,9 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
         <section data-tpa-panel="docreq" style="display:none"><div class="card"><h2>Document requests</h2>
           <p class="muted">Documents the review team asked you for, on the disputes you filed. Upload and send them here.</p>
           <div id="tpa-docreq"><p class="muted">Loading…</p></div></div></section>
+        <section data-tpa-panel="tasks" style="display:none"><div class="card"><h2>Tasks</h2>
+          <p class="muted">Your organization's own to-dos, shared by everyone on your team. They also show on the Calendar on their due date.</p>
+          <div id="tpa-tasks"><p class="muted">Loading…</p></div></div></section>
         <section data-tpa-panel="audit" style="display:none"><div class="card"><h2>Audit log</h2>
           <p class="muted">Everything done in your organization's account — by your team, by the office on your behalf, and by the system — newest first. Each entry is chained to the one before it, so a removed or altered entry shows.</p>
           <form class="inline-form" onsubmit="event.preventDefault(); Views.orgAuditBox('tpa-audit', 'tpa')">
@@ -10176,10 +10179,12 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
       oversight: () => tpaAdminBox(),
       audit: () => orgAuditBox("tpa-audit", "tpa"),
       docreq: () => orgDocReqBox("tpa-docreq", "tpa"),
+      tasks: () => orgTasksBox("tpa"),
       paymethods: () => tpaOwnMethodsBox(),
       finance: () => tpaFinanceBox(),
     }[k] || (() => {}))();
     if (k === "finance" && !tpaTab._booted) tpaFinanceBox();
+    if (k === "tasks" && !tpaTab._booted) orgTasksBox("tpa");
     if (k === "drafts" && !tpaTab._booted) draftsTabBox("tpa");
     if (k === "paymethods" && !tpaTab._booted) tpaOwnMethodsBox();
     if (k === "groups" && !tpaTab._booted) tpaGroupsBox();
@@ -10292,7 +10297,7 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
       tpaBody.style.display = "";
       document.querySelectorAll("#tpa-tabs .tpa-ws").forEach((b) => { b.style.display = ""; });
       // Hiding is a courtesy; the server refuses all of these (tpa_client_scope.go).
-      const hide = [...(limited || fin ? ["groups", "bulk"] : []), ...(limited ? ["paymethods"] : []), ...(fin ? ["file", "drafts", "team", "docreq"] : []),
+      const hide = [...(limited || fin ? ["groups", "bulk", "tasks"] : []), ...(limited ? ["paymethods"] : []), ...(fin ? ["file", "drafts", "team", "docreq"] : []),
         ...(limited && login.team_role === "STAFF" ? ["team"] : []), ...(["ADMIN", "FINANCE"].includes(login.team_role) || can("FEDERAL_ADMIN", "PLATFORM_ADMIN") ? [] : ["finance"])];
       hide.forEach((k) => { const b = document.querySelector(`#tpa-tabs [data-tab="${k}"]`); if (b) b.style.display = "none"; });
       if (oneClient || several || fin) document.querySelectorAll('[data-tpa-panel="clients"] .cl-head-act, [data-tpa-panel="clients"] details.tpa-more').forEach((el) => { el.style.display = "none"; });
@@ -10593,7 +10598,7 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
       <span class="muted">Answer the disputes filed against your plan, and file disputes for your employer groups, networks and facilities</span></div>
       <div id="hp-org"></div>
       <div class="rpt-tabs" role="tablist" id="hp-tabs">
-        ${tab("against", "Disputes against us", true)}${tab("parties", "Your parties", true)}${tab("file", "File a dispute", true)}${tab("drafts", "Drafts", true)}${tab("docreq", "Document requests", true)}${tab("invoices", "Invoices", true)}${tab("audit", "Audit log", true)}
+        ${tab("against", "Disputes against us", true)}${tab("parties", "Your parties", true)}${tab("file", "File a dispute", true)}${tab("drafts", "Drafts", true)}${tab("docreq", "Document requests", true)}${tab("tasks", "Tasks", true)}${tab("invoices", "Invoices", true)}${tab("audit", "Audit log", true)}
         ${staff ? tab("oversight", "All plans", false) + tab("reviews", "Documents to review", false) : ""}
       </div>
       <div id="hp-body" style="display:none">
@@ -10659,6 +10664,9 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
         <section data-hp-panel="invoices" style="display:none"><div class="card"><h2>Invoices</h2>
           <p class="muted">The review invoices billed to your plan. Pay one here by bank account (ACH): it clears in 3–5 business days, and the invoice shows paid once it has.</p>
           <div id="hp-invoices"><p class="muted">Loading…</p></div></div></section>
+        <section data-hp-panel="tasks" style="display:none"><div class="card"><h2>Tasks</h2>
+          <p class="muted">Your organization's own to-dos, shared by everyone on your team. They also show on the Calendar on their due date.</p>
+          <div id="hp-tasks"><p class="muted">Loading…</p></div></div></section>
         <section data-hp-panel="audit" style="display:none"><div class="card"><h2>Audit log</h2>
           <p class="muted">Everything done in your organization's account — by your team, by the office on your behalf, and by the system — newest first. Each entry is chained to the one before it, so a removed or altered entry shows.</p>
           <form class="inline-form" onsubmit="event.preventDefault(); Views.orgAuditBox('hp-audit', 'hp')">
@@ -10697,7 +10705,9 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
       audit: () => orgAuditBox("hp-audit", "hp"),
       docreq: () => orgDocReqBox("hp-docreq", "hp"),
       invoices: () => hpInvoicesBox(),
+      tasks: () => orgTasksBox("hp"),
     }[k] || (() => {}))();
+    if (k === "tasks" && !hpTab._booted) orgTasksBox("hp");
     if (k === "invoices" && !hpTab._booted) hpInvoicesBox();
     if (k === "audit" && !hpTab._booted) orgAuditBox("hp-audit", "hp");
     if (k === "drafts" && !hpTab._booted) draftsTabBox("hp");
@@ -11293,6 +11303,53 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
     box.innerHTML = `<p><button type="button" class="mini" onclick="Views.tpaFileDocsStart('DISCRETE')">Add the documents</button>
       <button type="button" class="mini" onclick="Views.tpaFileDocsStart('MERGED')">Add them as one merged PDF</button>
       </p>${started.length ? `<div class="muted">or use a set uploaded earlier for this client:</div><div class="pkg-pick">${started.map((pk) => `<button type="button" class="mini ghost"${pkgTitle(pk)} onclick="Views.tpaFileDocsUse('${pk.id}','${esc(client)}','${pk.mode}','${pk.status}')">${esc(pkgLabel(pk))}</button>`).join("")}</div>` : ""}`;
+  }
+
+  // ── The Tasks tab: the organization's own to-dos (org_tasks.go), the same tasks the Calendar shows ──
+  const orgTasksState = { tpa: "open", hp: "open" };
+  async function orgTasksBox(kind, show) {
+    const box = document.getElementById(`${kind}-tasks`);
+    if (!box) return;
+    if (show) orgTasksState[kind] = show;
+    const st = orgTasksState[kind];
+    let tasks = [], cases = [];
+    try {
+      [tasks, cases] = await Promise.all([
+        Api.program.orgTasks(kind, st).then((r) => r.tasks || []),
+        (kind === "hp" ? Api.program.hpCalendar() : Api.cm.calendar()).catch(() => []),
+      ]);
+    } catch (e) { box.innerHTML = `<p class="error">${esc(e.message)}</p>`; return; }
+    const caseOpts = [...new Map((cases || []).filter((i) => i.case_id && i.case_number).map((i) => [i.case_id, i.case_number])).entries()];
+    const soon = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10);
+    const caseLink = (t) => t.case_id ? (kind === "hp" ? `<a href="javascript:CrmViews.calGo('against','${esc(t.case_id)}')">${esc(t.case_number || "dispute")}</a>`
+      : `<a href="#/cases/${esc(t.case_id)}">${esc(t.case_number || "dispute")}</a>`) : '<span class="muted">—</span>';
+    const pill = (k, label) => `<button type="button" class="mini${st === k ? "" : " ghost"}" aria-pressed="${st === k}" onclick="Views.orgTasksBox('${kind}', '${k}')">${label}</button>`;
+    box.innerHTML = `<form class="inline-form" onsubmit="event.preventDefault(); Views.orgTaskAddFn(this, '${kind}')">
+        <input name="subject" placeholder="What needs doing, e.g. Call the clinic about the EOB" required maxlength="300" style="flex:1;min-width:260px" aria-label="Task" />
+        <input name="due" type="date" required value="${soon}" aria-label="Due date" />
+        <select name="case_id" aria-label="Dispute"><option value="">no dispute</option>${caseOpts.map(([id, n]) => `<option value="${esc(id)}">${esc(n)}</option>`).join("")}</select>
+        <button class="mini">Add task</button></form>
+      <p>${pill("open", "Open")} ${pill("done", "Done")}</p>
+      ${tasks.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Task</th><th>${st === "done" ? "Done" : "Due"}</th><th>Dispute</th>${kind === "tpa" ? "<th>Added by</th>" : ""}<th></th></tr></thead><tbody>
+        ${tasks.map((t) => `<tr><td>${esc(t.subject)}</td>
+          <td>${st === "done" ? fmtDate(t.completed_at) : `${fmtDate(t.due_date)}${t.overdue ? ' <span class="badge s-rejected">Overdue</span>' : ""}`}</td>
+          <td>${caseLink(t)}</td>${kind === "tpa" ? `<td>${esc(t.added_by || "—")}</td>` : ""}
+          <td>${st === "done" ? `<button type="button" class="mini ghost" onclick="Views.orgTaskReopenFn('${kind}', '${t.id}')">Reopen</button>`
+            : `<button type="button" class="mini" onclick="Views.orgTaskDoneFn('${kind}', '${t.id}')">Done</button>`}</td></tr>`).join("")}</tbody></table></div>`
+        : `<p class="muted">${st === "done" ? "Nothing done in the last 180 days." : "No open tasks. Add one above."}</p>`}`;
+  }
+  async function orgTaskAddFn(form, kind) {
+    const body = { subject: form.subject.value, due_date: form.due.value, case_id: form.case_id.value };
+    try { await (kind === "hp" ? Api.program.hpTaskCreate(body) : Api.program.tpaTaskCreate(body)); UI.toast("Task added"); orgTasksBox(kind, "open"); }
+    catch (e) { UI.toast(e.message, { kind: "warn" }); }
+  }
+  async function orgTaskDoneFn(kind, id) {
+    try { await (kind === "hp" ? Api.program.hpTaskDone(id) : Api.program.tpaTaskDone(id)); UI.toast("Task done"); orgTasksBox(kind); }
+    catch (e) { UI.toast(e.message, { kind: "warn" }); }
+  }
+  async function orgTaskReopenFn(kind, id) {
+    try { await Api.program.orgTaskReopen(kind, id); UI.toast("Task reopened"); orgTasksBox(kind); }
+    catch (e) { UI.toast(e.message, { kind: "warn" }); }
   }
 
   // ── TPA employees (tpa_team.go) ──
@@ -13910,5 +13967,5 @@ ${canAct ? `<p class="muted" style="margin-top:6px">To act on a TPA's behalf, as
     }, "…");
   }
 
-  return { partyInvoicePayFn, hpInvoicesBox, estimateMatrix, suggestEstimate, verifyDisputeSummaryFn, saveSummaryText, openEligReview, invParty, asstActRun, asstActCancel, claimMarkFn, claimDetail, claimDetailAll, savePacketForm, npiReviewDecideFn, claim, assignToMe, exclusionDecideFn, dashboard, cases, caseDetail, newDispute, sortCases, voice, reports, showAnalysis, retryAnalysis, check, assign, unassign, unassignHelper, letter, saveCurrentView, escalate, relate, feeTransfer, peek, askGraph, rptSlaFilter, voiceIntakeFilter, voiceLogFilter, settleInvoice, qaQueue, qaReview, qaDecide, intake, intakeFilter, intakeFiledWithFilter, newIntake, advanceIntake, deliverables, submitDeliverable, requestDeliverable, finance, payInvoice, moveDoc, downloadDoc, downloadZip, rulesAdmin, rulesAuditFilter, ruleEdit, ruleDelete, rulesSave, bindRulesAdmin, uploadCheck, clearCheck, requestRescan, copilotBrief, copilotDraftQA, copilotPropose, copilotDecideBatch, assistant, assistantChip, mountAssistantFab, handleAssistantMessage, asstQaDecide, asstShareAdd, asstShareRemove, assistantTool, asstRequestUpload, asstCheck, asstSendMail, asstClearCheck, corrTemplateBody, timeAdd, inbox, inboxOpen, inboxAttachment, inboxCompose, inboxSend, inboxFilesPicked, inboxOutlookConnect, inboxOutlookSync, inboxOutlookDisconnect, inboxFolder, inboxFilter, inboxMore, myTimesheet, myTimeRange, myTimeListBox, myTimeAdd, myTimeEditStart, myTimeSave, myTimeDel, timeReport, templatesPage, tplShowTab, tplEdit, tplSlug, tplInsert, tplSave, tplDelete, tplPreview, tplHistory, tplUsageDefault, tplUsageAdd, tplUsageRemove, corrTemplatesFor, timeReportRun, timeReportPreset, timeReportDates, timeReportReset, timeReportPick, timeReportTab, timeReportSend, timeReportCsv, timeRateSet, asstTimeAdd, bulkIntakeFile, bulkIntakeSubmit, createTenantFlow, renameTenantFlow, createFederalAdminFlow, addTenantStaffFlow, teamAdmin, autoAssignToggle, autoAssignRotation, autoAssignRole, autoAssignBacklog, staffFilter, staffOpen, setStaffEnabled, deleteStaffMember, auditLog, opsDashboard, billingInvoices, billingGen, billingActFn, billingDetail, billingExportFn, billingPayForm, billingPayRun, billingFilter: (f) => billingList({ status: f.status.value, start: f.start.value, end: f.end.value }), arapView, arapRecord, arapSettle, arapVoid, arapApFilter, arapArFilter, arapNacha, arapNachaFile, reconView, reconImportRun, reconFetchRun, reconMatchRun, reconOpen, reconResolveFn, reconBatchFilter, flReportFn, checksView, checksFilter: (st) => checksBox(st), checkUploadFn, checkOpen, checkClearFn, checkMatchFn, tpaView, tpaClaimFn, tpaUnlinkFn, tpaInviteCodeFn, tpaAddClientFn, tpaTeamAddFn, tpaTeamRoleFn, tpaTeamRemoveFn, tpaGroupAddFn, tpaGroupRenameFn, tpaGroupStatusFn, tpaClientGroupFn, tpaClientStatusFn, tpaFileFn, tpaDashBox, tpaProvClick, tpaCasesFilter, tpaEditDisputeFn, tpaAdminStatusFn, tpaBulkFile, tpaBulkSubmit, tpaBatchesBox, tpaBatchDetail, mailLog, mailLogFilter, mailLogBody, mailFileToCase, mailRejectHeld, orgSendersBox, orgSenderAdd, orgSenderRemove, caseSenderAdd, caseSenderRemove, caseReplyCodeRotate, programSendersBox, programSenderAdd, programSenderRemove, mailLogAttachment, companyOutlookConnect, companyOutlookSync, companyOutlookDisconnect, copyText, mailSetup, systemMailSave, saveReviewNote, saveDisputeSummary, saveCostEstimate, setOpenedDateFn, confirmAor, eligChecklist, wfAct, wfAnytime, fwaAct, saveContractDates, myTimePromptFill, saveCaseInfo, saveMailRecipients, qaSendFn, flAdhocFn, era835Fn, correctField, correctCheck, paymentsView, payTabFn, payHistoryFilter, railRoutingCheck, railAccountAddFn, railAccountDelFn, railDownload, railAchDebitFn, railWireFn, railIclFn, railMetro2Fn, railReturnsFn, railFileDetailFn, railScreenFn, screenListFn, screenMore, railAttachAuthFn, offerForm, determinationForm, caseOffers, queueView, pmQueueView, partyCases, partyCaseDetail, partyInviteForm, batchableModal, insightsView, featuresAdmin, billingFilter: (f) => billingList(f.status.value), tpaLetterUploadFn, tpaLetterGetFn, tpaLetterRemoveFn, tpaFilingOpen, tpaFilingEdit, tpaFilingCancel, tpaFilingSave, tpaFilingWithdraw, caseChangeDecideFn, draftDiscard, draftNewFn, draftOpenFn, draftsTabOpen, draftsTabNew, draftsTabDiscard, docReqFilterFn, tpaPickToggle, tpaPickGroup, tpaPickClear, tpaPickPay, tpaFilePacketClient, disputeDocAddFn, tpaOnboardingBox, tpaClientSelect, tpaFinanceExport, tpaTeamClientFn, tpaTeamAddAccessFn, tpaClientStaffLetterAddFn, tpaClientStaffLetterGetFn, tpaClientStaffLetterRemoveFn, moreDocsAdd, docReqPermissionFn, claimsCsvUpload, claimsCsvTemplate, tpaClientAddOpen, tpaGroupAddOpen, tpaClientFilter, tpaClientToggle, tpaFileFor, tpaFileDocsStart, tpaFileDocsUse, tpaFileDocsReset, tpaImportFn, tpaProfileForm, tpaPaymentForm, tpaPackageStart, tpaPackageBox, tpaSlotUpload, tpaSlotRemove, tpaMergedFn, tpaZipFn, hpView, hpBoot, hpClaimFn, hpAddPartyFn, hpOnboardingBox, hpImportFn, hpProfileForm, hpPaymentForm, hpPackageStart, hpPackageBox, hpSlotUpload, hpMergedFn, hpZipFn, hpFileFn, hpAdminBox, hpAdminStatusFn, railShowGenerated, hpUnlinkFn, onbReviewOpen, onbReviewDecide, filingPackagesFilter, tpaBulkDisputesFn, tpaBdBatchesBox, tpaBdReport, tpaTab, tpaPkgClose, tpaBdPay, tpaFeesPay, tpaBdTemplate, tpaBdSample, respondOpen, respondDocOpen, respondUploadFn, respondSubmitFn, respondOptOutFn, hpTab, tpaBdToggle, tpaBdItem, orgAuditBox, payDisputeFn, payClientFn, hpFeesPay, tpaMethodAdd, tpaMethodRemove, tpaProvToggle, orgAuditPage, docReqNew, docReqClose, docReqPage, orgDocReqBox, docReqUploadFn, docReqSubmitFn, rebrandTenantFlow, finChecksFilter, resolveUnappliedFn, tpaPayFilter, respondFilterFor, myActivityPage, auditMineToggle, orgGo, orgDocsDownload, sentRecordOpen, sentDocGetFn, docReqExtensionFn, previewDoc, previewCaseDoc, previewSentDoc, corrPreviewFn, mailTrackerFilter, qaDraftQualityBox, filePrefillFn, corrFillRecipientsFn: corrFillRecipients, intakeStepGo, productivity, productivityDetail, attentionGo, docReview, docAck, saveRespondent, openFilingPacket, finalOrderCopyRequested, archiveCaseFn, shareDocs, docAckCase, docAckAll, mailDocsLoad, mailDocsCount, tpaStaffLetterAddFn, tpaStaffLetterGetFn, tpaStaffLetterRemoveFn, invSplit, tpaWithdrawFn, reviewerAddFn, reviewerRemoveFn, appealsView, appealDetail, appealFilter, appealCreateFn, appealTransitionFn, appealAssignFn, appealLinkFn };
+  return { partyInvoicePayFn, hpInvoicesBox, estimateMatrix, suggestEstimate, verifyDisputeSummaryFn, saveSummaryText, openEligReview, invParty, asstActRun, asstActCancel, claimMarkFn, claimDetail, claimDetailAll, savePacketForm, npiReviewDecideFn, claim, assignToMe, exclusionDecideFn, dashboard, cases, caseDetail, newDispute, sortCases, voice, reports, showAnalysis, retryAnalysis, check, assign, unassign, unassignHelper, letter, saveCurrentView, escalate, relate, feeTransfer, peek, askGraph, rptSlaFilter, voiceIntakeFilter, voiceLogFilter, settleInvoice, qaQueue, qaReview, qaDecide, intake, intakeFilter, intakeFiledWithFilter, newIntake, advanceIntake, deliverables, submitDeliverable, requestDeliverable, finance, payInvoice, moveDoc, downloadDoc, downloadZip, rulesAdmin, rulesAuditFilter, ruleEdit, ruleDelete, rulesSave, bindRulesAdmin, uploadCheck, clearCheck, requestRescan, copilotBrief, copilotDraftQA, copilotPropose, copilotDecideBatch, assistant, assistantChip, mountAssistantFab, handleAssistantMessage, asstQaDecide, asstShareAdd, asstShareRemove, assistantTool, asstRequestUpload, asstCheck, asstSendMail, asstClearCheck, corrTemplateBody, timeAdd, inbox, inboxOpen, inboxAttachment, inboxCompose, inboxSend, inboxFilesPicked, inboxOutlookConnect, inboxOutlookSync, inboxOutlookDisconnect, inboxFolder, inboxFilter, inboxMore, myTimesheet, myTimeRange, myTimeListBox, myTimeAdd, myTimeEditStart, myTimeSave, myTimeDel, timeReport, templatesPage, tplShowTab, tplEdit, tplSlug, tplInsert, tplSave, tplDelete, tplPreview, tplHistory, tplUsageDefault, tplUsageAdd, tplUsageRemove, corrTemplatesFor, timeReportRun, timeReportPreset, timeReportDates, timeReportReset, timeReportPick, timeReportTab, timeReportSend, timeReportCsv, timeRateSet, asstTimeAdd, bulkIntakeFile, bulkIntakeSubmit, createTenantFlow, renameTenantFlow, createFederalAdminFlow, addTenantStaffFlow, teamAdmin, autoAssignToggle, autoAssignRotation, autoAssignRole, autoAssignBacklog, staffFilter, staffOpen, setStaffEnabled, deleteStaffMember, auditLog, opsDashboard, billingInvoices, billingGen, billingActFn, billingDetail, billingExportFn, billingPayForm, billingPayRun, billingFilter: (f) => billingList({ status: f.status.value, start: f.start.value, end: f.end.value }), arapView, arapRecord, arapSettle, arapVoid, arapApFilter, arapArFilter, arapNacha, arapNachaFile, reconView, reconImportRun, reconFetchRun, reconMatchRun, reconOpen, reconResolveFn, reconBatchFilter, flReportFn, checksView, checksFilter: (st) => checksBox(st), checkUploadFn, checkOpen, checkClearFn, checkMatchFn, tpaView, tpaClaimFn, tpaUnlinkFn, tpaInviteCodeFn, tpaAddClientFn, tpaTeamAddFn, tpaTeamRoleFn, tpaTeamRemoveFn, tpaGroupAddFn, tpaGroupRenameFn, tpaGroupStatusFn, tpaClientGroupFn, tpaClientStatusFn, tpaFileFn, tpaDashBox, tpaProvClick, tpaCasesFilter, tpaEditDisputeFn, tpaAdminStatusFn, tpaBulkFile, tpaBulkSubmit, tpaBatchesBox, tpaBatchDetail, mailLog, mailLogFilter, mailLogBody, mailFileToCase, mailRejectHeld, orgSendersBox, orgSenderAdd, orgSenderRemove, caseSenderAdd, caseSenderRemove, caseReplyCodeRotate, programSendersBox, programSenderAdd, programSenderRemove, mailLogAttachment, companyOutlookConnect, companyOutlookSync, companyOutlookDisconnect, copyText, mailSetup, systemMailSave, saveReviewNote, saveDisputeSummary, saveCostEstimate, setOpenedDateFn, confirmAor, eligChecklist, wfAct, wfAnytime, fwaAct, saveContractDates, myTimePromptFill, saveCaseInfo, saveMailRecipients, qaSendFn, flAdhocFn, era835Fn, correctField, correctCheck, paymentsView, payTabFn, payHistoryFilter, railRoutingCheck, railAccountAddFn, railAccountDelFn, railDownload, railAchDebitFn, railWireFn, railIclFn, railMetro2Fn, railReturnsFn, railFileDetailFn, railScreenFn, screenListFn, screenMore, railAttachAuthFn, offerForm, determinationForm, caseOffers, queueView, pmQueueView, partyCases, partyCaseDetail, partyInviteForm, batchableModal, insightsView, featuresAdmin, billingFilter: (f) => billingList(f.status.value), tpaLetterUploadFn, tpaLetterGetFn, tpaLetterRemoveFn, tpaFilingOpen, tpaFilingEdit, tpaFilingCancel, tpaFilingSave, tpaFilingWithdraw, caseChangeDecideFn, draftDiscard, draftNewFn, draftOpenFn, draftsTabOpen, draftsTabNew, draftsTabDiscard, docReqFilterFn, tpaPickToggle, tpaPickGroup, tpaPickClear, tpaPickPay, tpaFilePacketClient, disputeDocAddFn, tpaOnboardingBox, tpaClientSelect, tpaFinanceExport, tpaTeamClientFn, tpaTeamAddAccessFn, tpaClientStaffLetterAddFn, tpaClientStaffLetterGetFn, tpaClientStaffLetterRemoveFn, orgTasksBox, orgTaskAddFn, orgTaskDoneFn, orgTaskReopenFn, moreDocsAdd, docReqPermissionFn, claimsCsvUpload, claimsCsvTemplate, tpaClientAddOpen, tpaGroupAddOpen, tpaClientFilter, tpaClientToggle, tpaFileFor, tpaFileDocsStart, tpaFileDocsUse, tpaFileDocsReset, tpaImportFn, tpaProfileForm, tpaPaymentForm, tpaPackageStart, tpaPackageBox, tpaSlotUpload, tpaSlotRemove, tpaMergedFn, tpaZipFn, hpView, hpBoot, hpClaimFn, hpAddPartyFn, hpOnboardingBox, hpImportFn, hpProfileForm, hpPaymentForm, hpPackageStart, hpPackageBox, hpSlotUpload, hpMergedFn, hpZipFn, hpFileFn, hpAdminBox, hpAdminStatusFn, railShowGenerated, hpUnlinkFn, onbReviewOpen, onbReviewDecide, filingPackagesFilter, tpaBulkDisputesFn, tpaBdBatchesBox, tpaBdReport, tpaTab, tpaPkgClose, tpaBdPay, tpaFeesPay, tpaBdTemplate, tpaBdSample, respondOpen, respondDocOpen, respondUploadFn, respondSubmitFn, respondOptOutFn, hpTab, tpaBdToggle, tpaBdItem, orgAuditBox, payDisputeFn, payClientFn, hpFeesPay, tpaMethodAdd, tpaMethodRemove, tpaProvToggle, orgAuditPage, docReqNew, docReqClose, docReqPage, orgDocReqBox, docReqUploadFn, docReqSubmitFn, rebrandTenantFlow, finChecksFilter, resolveUnappliedFn, tpaPayFilter, respondFilterFor, myActivityPage, auditMineToggle, orgGo, orgDocsDownload, sentRecordOpen, sentDocGetFn, docReqExtensionFn, previewDoc, previewCaseDoc, previewSentDoc, corrPreviewFn, mailTrackerFilter, qaDraftQualityBox, filePrefillFn, corrFillRecipientsFn: corrFillRecipients, intakeStepGo, productivity, productivityDetail, attentionGo, docReview, docAck, saveRespondent, openFilingPacket, finalOrderCopyRequested, archiveCaseFn, shareDocs, docAckCase, docAckAll, mailDocsLoad, mailDocsCount, tpaStaffLetterAddFn, tpaStaffLetterGetFn, tpaStaffLetterRemoveFn, invSplit, tpaWithdrawFn, reviewerAddFn, reviewerRemoveFn, appealsView, appealDetail, appealFilter, appealCreateFn, appealTransitionFn, appealAssignFn, appealLinkFn };
 })();
