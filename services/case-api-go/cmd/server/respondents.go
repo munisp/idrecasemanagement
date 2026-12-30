@@ -303,6 +303,11 @@ func (s *server) respondingList(actor string) http.HandlerFunc {
 	}
 }
 
+// respondentDocSQL: what the responding side sees of a dispute's documents (alias d) -- everything both parties
+// filed (the filer's packet and later uploads, documents sent on request, its own response documents) and the two
+// shared records, never the office's internal papers.
+const respondentDocSQL = `(d.folder IN ('INTAKE','PARTY_UPLOADS') OR ` + sharedRecordSQL + `) AND NOT ` + internalDocSQL
+
 // respondingCase: GET .../responding/{caseId} -- the dispute, the filer's
 // documents and the response so far.
 func (s *server) respondingCase(actor string) http.HandlerFunc {
@@ -329,8 +334,8 @@ func (s *server) respondingCase(actor string) http.HandlerFunc {
 			WHERE c.id::text=$2`, sanitizeTenant(tenant)), tenant, caseID)
 		docs, _ := s.queryRows(r, fmt.Sprintf(`
 			SELECT id::text AS id, coalesce(filename,'') AS filename, folder, created_at::text AS created_at,
-			       (folder='PARTY_UPLOADS' AND uploaded_by LIKE 'respondent:%%') AS yours
-			FROM tenant_%s.documents d WHERE d.case_id::text=$1 AND NOT d.sealed AND d.folder IN ('INTAKE','PARTY_UPLOADS') AND NOT `+internalDocSQL+`
+			       ((d.folder='PARTY_UPLOADS' AND d.uploaded_by LIKE 'respondent:%%') OR `+rebuttalRecordSQL+`) AS yours
+			FROM tenant_%s.documents d WHERE d.case_id::text=$1 AND NOT d.sealed AND `+respondentDocSQL+`
 			ORDER BY created_at DESC`, sanitizeTenant(tenant)), caseID)
 		var c any
 		if len(cs) > 0 {
@@ -354,9 +359,8 @@ func (s *server) respondingDocFile(actor string) http.HandlerFunc {
 		var key, filename string
 		var parts []byte
 		if err := s.db.QueryRow(r.Context(), fmt.Sprintf(`
-			SELECT object_key, coalesce(filename,''), parts FROM tenant_%s.documents
-			WHERE id::text=$1 AND case_id::text=$2 AND NOT sealed AND folder IN ('INTAKE','PARTY_UPLOADS')
-			  AND NOT (content_type = 'text/html' AND left(coalesce(filename,''), 22) = 'Eligibility Checklist ')`, sanitizeTenant(tenant)),
+			SELECT d.object_key, coalesce(d.filename,''), d.parts FROM tenant_%s.documents d
+			WHERE d.id::text=$1 AND d.case_id::text=$2 AND NOT d.sealed AND `+respondentDocSQL, sanitizeTenant(tenant)),
 			docID, caseID).Scan(&key, &filename, &parts); err != nil {
 			http.Error(w, `{"error":"document not found"}`, http.StatusNotFound)
 			return

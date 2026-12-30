@@ -3003,6 +3003,30 @@ const Views = (() => {
     if (added) { UI.toast(`${added} document${added === 1 ? "" : "s"} added`); App.rerender(); }
     if (bad.length) { if (added) setTimeout(() => UI.toast(bad.join("; "), { kind: "warn", duration: 9000 }), 300); else msg.innerHTML = `<span class="error">${esc(bad.join("; "))}</span>`; }
   }
+  // Which side a dispute document came from, for the parties' document list.
+  function docFrom(x) {
+    const by = x.uploaded_by || "", name = x.filename || "";
+    if (by.startsWith("respondent:") || /^Responding party rebuttal as submitted /.test(name)) return "Responding party";
+    if (/^Filing packet as filed /.test(name)) return "Filing party";
+    if (/^(tpa|filer|health-plan|plan|hp|auto)(:|$)/.test(by)) return "Filing party";
+    if (/^(requested|sharebox|email)(:|$)/.test(by)) return "Sent on request";
+    return "Review office";
+  }
+  // The responding party's answer, as the other side sees it: who answered and when, its note, and its rebuttal
+  // form as submitted (one of the documents).
+  function filerResponseCard(c, docs, id) {
+    const r = c.response;
+    if (!r) return "";
+    const who = esc(r.respondent || (r.side === "PROVIDER" ? "The provider" : "The health plan"));
+    const rec = docs.find((x) => /^Responding party rebuttal as submitted /.test(x.filename || ""));
+    const what = r.response_status === "OPT_OUT_REQUESTED" ? `${who} asked to opt out of this dispute${r.responded_at ? ` on ${fmtDate(r.responded_at)}` : ""}. The attorney decides.`
+      : `${who} sent its response${r.responded_at ? ` on ${fmtDate(r.responded_at)}` : ""}.`;
+    return `<div class="card"><h2>The other side's response</h2><p>${what}</p>
+      ${r.note ? `<blockquote class="rsp-note">${esc(r.note)}</blockquote>` : ""}
+      ${rec ? `<p><a href="javascript:void(0)" onclick="Views.previewCaseDoc('${id}','${rec.doc_id}', this.dataset.name)" data-name="${esc(rec.filename)}">View its rebuttal form</a>
+        · <a href="javascript:void(0)" onclick="Views.downloadDoc('${id}','${rec.doc_id}')">download</a></p>` : ""}
+      <p class="muted">Its response documents are listed under Documents below.</p></div>`;
+  }
   async function filerCase(id) {
     const kind = can("TPA") ? "tpa" : can("HEALTH_PLAN") ? "hp" : ""; // an invited party pays and answers elsewhere
     if (kind) {
@@ -3021,12 +3045,13 @@ const Views = (() => {
       <p class="muted">Filed for ${esc(d.initiating_party || "your client")} · opened ${fmtDate(c.opened_at)}</p>
       <div id="filer-docreq-${id}"></div>
       ${kind ? `<div class="card"><h2>Dispute details</h2><div id="filer-summary-${id}"><p class="muted">Loading…</p></div></div>` : ""}
+      ${filerResponseCard(c, list, id)}
       ${c.lock === "AWAITING_PAYMENT" ? `<div class="case-lock" role="status"><b>Awaiting payment.</b> The review starts once the initial fee is paid.
         <span id="filer-fee-${id}"></span></div>` : ""}
       ${clocks.length ? `<div class="sla-cluster">` + clocks.map((cl) => `<div class="sla-card"><span class="sla ${cl.state}" style="font-size:16px">${clockChip(cl)}</span>
         <span class="lbl">${esc(cl.label)}</span><span class="cite">due ${esc(cl.due)}</span>${cl.due && cl.state !== "closed" && cl.state !== "paused" ? countdown(cl.due) : ""}</div>`).join("") + `</div>` : ""}
-      <div class="card"><h2>Documents</h2>${list.length && (can("TPA") || can("HEALTH_PLAN")) ? `<p><button class="mini secondary" onclick="Views.orgDocsDownload('${can("TPA") ? "tpa" : "hp"}', {case_id: '${id}'}, this)">Download all documents</button></p>` : ""}${list.length ? `<table><thead><tr><th>File</th><th>Type</th><th>Received</th><th></th></tr></thead><tbody>` +
-        list.map((x) => `<tr><td>${esc(x.filename || x.name || "document")}</td><td>${esc(x.doc_type || "")}</td><td>${fmtDate(x.uploaded_at || x.created_at)}</td>
+      <div class="card"><h2>Documents</h2>${list.length && (can("TPA") || can("HEALTH_PLAN")) ? `<p><button class="mini secondary" onclick="Views.orgDocsDownload('${can("TPA") ? "tpa" : "hp"}', {case_id: '${id}'}, this)">Download all documents</button></p>` : ""}${list.length ? `<table><thead><tr><th>File</th><th>From</th><th>Type</th><th>Received</th><th></th></tr></thead><tbody>` +
+        list.map((x) => `<tr><td>${esc(x.filename || x.name || "document")}</td><td>${docFrom(x)}</td><td>${esc(x.doc_type || "")}</td><td>${fmtDate(x.uploaded_at || x.created_at)}</td>
           <td><a href="javascript:void(0)" onclick="Views.previewCaseDoc('${id}','${x.doc_id}', this.dataset.name)" data-name="${esc(x.filename || "")}">view</a> ·
             <a href="javascript:void(0)" onclick="Views.downloadDoc('${id}','${x.doc_id}')">download</a></td></tr>`).join("") + `</tbody></table>`
         : `<p class="muted">${kind ? "No documents yet." : "No documents yet. Use the upload link in your email to send the claim documents."}</p>`}
@@ -10071,7 +10096,6 @@ const Views = (() => {
             <p class="muted">Provider type and network status decide the minimum amount a dispute must reach. If you're not sure, leave them: we read them from the documents where they say, and the reviewer confirms.</p>
             <p class="muted">You pay the fee in the portal (Pay now on the dispute, or Pay all). Once the reviewer finds it eligible, the health plan is emailed that the dispute is against it and sees it on its dashboard.</p>
             <div id="tpa-file-result" aria-live="assertive"></div>
-            ${HumanCheck.box("tpa-file-btn")}
             <p><button class="btn-primary" id="tpa-file-btn" type="submit" form="tpa-file-form">File dispute</button></p></div>
         </section>
 
@@ -10108,7 +10132,6 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
             <form class="inline-form" data-task="bulk_filing" onsubmit="event.preventDefault(); Views.tpaBulkDisputesFn(this)">
               <input name="batch_ref" placeholder="your batch name, e.g. BATCH-2026-10-14" required style="min-width:16em" />
               <input name="file" type="file" accept=".zip,application/zip,.csv,text/csv" required />
-              ${HumanCheck.box("tpa-bd-btn")}
               <button class="mini">Upload ZIP or CSV</button></form>
             <div id="tpa-bd-result"></div></div>
           <div class="card"><h2>Your bulk filings</h2>
@@ -11666,7 +11689,6 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
     if (btn) { btn.disabled = true; btn.textContent = "Filing…"; }
     try {
       packet.attachments = await PacketForm.attachments(document.getElementById("tpa-packet"));
-      HumanCheck.use("tpa-file-btn");
       const r = await Api.program.tpaIntake({
         packet, client_id: form.client_id.value, package_id: form.package_id ? form.package_id.value : "",
         contact_name: d.provider_contact || "", disputed_amount_cents: amount, notes: "",
@@ -11682,7 +11704,7 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
       out.scrollIntoView({ behavior: "smooth", block: "center" });
       UI.toast(`Dispute ${r.case_number} filed`);
     } catch (e) { if (window.Telemetry) Telemetry.taskError("file_dispute", e.message); fileAlert(form, out, "This dispute wasn't filed.", e.message, e.problems); }
-    finally { HumanCheck.reset("tpa-file-btn"); if (btn) { btn.disabled = false; btn.textContent = "File dispute"; } }
+    finally { if (btn) { btn.disabled = false; btn.textContent = "File dispute"; } }
   }
 
   // The TPA's disputes, grouped under the provider (client) they were filed
@@ -11952,9 +11974,7 @@ CLAIM-002,,Bay Imaging,2450.00,Bay Health Plan,claims@bayhealth.test,,,,,</pre>
     const btn = form.querySelector("button"); btn.disabled = true;
     out.innerHTML = '<p class="muted">Uploading and reading the file…</p>';
     try {
-      HumanCheck.use("tpa-bd-btn");
       const r = await Api.program.tpaBulkDisputes(form.batch_ref.value.trim(), form.file.files[0]);
-      HumanCheck.reset("tpa-bd-btn");
       if (r.idempotent_replay) { out.innerHTML = `<p class="muted">${esc(r.note)}</p>`; tpaBdToggle(r.batch_id, true); return; }
       out.innerHTML = `<p>${r.filed ? `<b>${r.filed} dispute(s) filed</b> without documents — add them on each dispute` : `${r.waiting_for_documents} dispute(s) accepted and waiting for their documents to be checked`}${r.refused ? `, <b>${r.refused} refused</b>` : ""}.</p>
         <table class="tbl"><thead><tr><th>Row</th><th>Dispute</th><th>Client</th><th>Documents</th><th>Result</th></tr></thead><tbody>

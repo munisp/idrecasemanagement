@@ -1887,10 +1887,20 @@ func (s *server) getCase(w http.ResponseWriter, r *http.Request) {
 	_ = json.Unmarshal(details, &dj)
 	var pd map[string]any
 	_ = json.Unmarshal(programDates, &pd)
+	var response any
 	if p, ok := r.Context().Value(ctxPrincipal{}).(principal); ok && isExternalOnly(p) {
 		dj, internal = filingDetails(dj), nil
+		// Both sides see the responding party's answer once it is in: who answered, when, its note, and (in the
+		// documents) its rebuttal form as submitted.
+		if rs, _ := s.queryRows(r, `
+			SELECT rs.name AS respondent, rs.side, rs.response_status, coalesce(rs.response_note,'') AS note,
+			       coalesce(rs.responded_at::text,'') AS responded_at
+			FROM public.case_respondents rs WHERE rs.tenant=$1 AND rs.case_id=$2 AND rs.response_status <> 'AWAITING'`, tenant, id); len(rs) > 0 {
+			response = rs[0]
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
+		"response": response,
 		"id": c.ID, "case_number": c.CaseNumber, "tenant": c.Tenant, "status": c.Status,
 		"service_line": c.ServiceLine, "qpa_cents": c.QPA, "disputed_amount_cents": c.DisputedAmount, "opened_at": c.OpenedAt,
 		"internal_status": internal, "agency_status": agency, "details": dj, "program_dates": pd,
