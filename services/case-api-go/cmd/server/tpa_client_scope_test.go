@@ -194,4 +194,7 @@ func TestTPAClientListScope(t *testing.T) {
 	if q := tpaScopeSQL("o.client_id", "$2"); !strings.Contains(q, "string_to_array(substr($2::text, 9), ',')") {
 		t.Errorf("the client-list clause is missing: %s", q)
 	}
+	if strings.Contains(tpaScopeSQL("o.client_id", "$2")+teamInScopeSQL("u", "$2"), "%") {
+		t.Error("scope SQL goes inside fmt.Sprintf formats: it must not hold a '%'")
+	}
 }

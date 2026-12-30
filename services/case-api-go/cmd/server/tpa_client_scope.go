@@ -76,9 +76,10 @@ func splitIDs(s string) []string {
 }
 
 // tpaScopeSQL: the client id column col is inside the scope key held by the parameter p ("$3"); an empty key passes all.
+// No '%' in it: callers put it inside fmt.Sprintf formats.
 func tpaScopeSQL(col, p string) string {
 	return "(" + p + "::text='' OR " + col + "::text=" + p + " OR " + col + " IN (SELECT gc.id FROM public.tpa_clients gc WHERE gc.group_id IS NOT NULL AND '" +
-		groupScopePrefix + "'||gc.group_id::text=" + p + ") OR (" + p + "::text LIKE '" + clientsScopePrefix + "%' AND " + col +
+		groupScopePrefix + "'||gc.group_id::text=" + p + ") OR (starts_with(" + p + "::text, '" + clientsScopePrefix + "') AND " + col +
 		"::text = ANY(string_to_array(substr(" + p + "::text, " + fmt.Sprint(len(clientsScopePrefix)+1) + "), ','))))"
 }
 
