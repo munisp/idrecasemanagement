@@ -963,10 +963,10 @@ func main() {
 		r.Post("/tpa/clients/{clientId}/authorization-letter", s.tpaLetterUpload) // the client's letter of authorization (tpa_client_letter.go)
 		r.Get("/tpa/clients/{clientId}/authorization-letter", s.tpaLetterGet)
 		r.Delete("/tpa/clients/{clientId}/authorization-letter", s.tpaLetterRemove)
-		r.Post("/tpa/staff-letter", s.tpaStaffLetterUpload)                    // the TPA's own staff authorization letter (tpa_staff_letter.go)
-		r.Post("/tpa/clients/{clientId}/staff-letter", s.tpaStaffLetterUpload) // and one client's, used on that client's disputes
-		r.Get("/tpa/clients/{clientId}/staff-letter", s.tpaStaffLetterGet)
-		r.Delete("/tpa/clients/{clientId}/staff-letter", s.tpaStaffLetterRemove)
+		r.Post("/tpa/staff-letter", s.tpaStaffLetterUpload)                          // the TPA's own staff authorization letter (tpa_staff_letter.go)
+		r.Post("/tpa/clients/{clientId}/staff-letter", s.tpaClientStaffLetterUpload) // and one client's, used on that client's disputes
+		r.Get("/tpa/clients/{clientId}/staff-letter", s.tpaClientStaffLetterGet)
+		r.Delete("/tpa/clients/{clientId}/staff-letter", s.tpaClientStaffLetterRemove)
 		r.Get("/tpa/staff-letter", s.tpaStaffLetterGet)
 		r.Delete("/tpa/staff-letter", s.tpaStaffLetterRemove)
 		r.Post("/tpa/clients/{clientId}/payments", s.tpaAddPayment) // CARD/ACH rail

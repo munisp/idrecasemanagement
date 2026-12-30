@@ -233,3 +233,19 @@ func (s *server) aorCheck(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"filed_by": filedBy, "filed_by_org": filedOrg, "letters": letters,
 		"filer_named": named, "checked": filedBy != "" && len(letters) > 0})
 }
+
+// tpaClientStaffLetterUpload: POST /tpa/clients/{clientId}/staff-letter -- the client's own staff letter (its own name,
+// so the API reference gives each route its own operation).
+func (s *server) tpaClientStaffLetterUpload(w http.ResponseWriter, r *http.Request) {
+	s.tpaStaffLetterUpload(w, r)
+}
+
+// tpaClientStaffLetterGet: GET /tpa/clients/{clientId}/staff-letter -- the client's current staff letter, or its PDF.
+func (s *server) tpaClientStaffLetterGet(w http.ResponseWriter, r *http.Request) {
+	s.tpaStaffLetterGet(w, r)
+}
+
+// tpaClientStaffLetterRemove: DELETE /tpa/clients/{clientId}/staff-letter -- back to the TPA's own letter.
+func (s *server) tpaClientStaffLetterRemove(w http.ResponseWriter, r *http.Request) {
+	s.tpaStaffLetterRemove(w, r)
+}
