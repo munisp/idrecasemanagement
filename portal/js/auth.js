@@ -40,35 +40,92 @@ const Auth = (() => {
     });
     if (!resp.ok) return false;
     const tok = await resp.json();
-    sessionStorage.setItem(K.token, tok.access_token);
-    sessionStorage.setItem(K.refresh, tok.refresh_token);
-    if (tok.id_token) sessionStorage.setItem(K.idToken, tok.id_token); // Keycloak's sign-out needs it to end the session without asking
+    store(tok); // the ID token too: Keycloak's sign-out needs it to end the session without asking
+    // Signing in gave this browser's Keycloak session a new refresh token, so the other open tabs' ones stopped
+    // working: hand them the new set.
+    share(tok);
     const returnHash = sessionStorage.getItem(K.returnHash) || "";
     sessionStorage.removeItem(K.returnHash);
     history.replaceState(null, "", location.pathname + returnHash);
     return true;
   }
 
+  // Several tabs and windows at once. Every tab of one browser shares one Keycloak session, and the realm rotates
+  // refresh tokens (revokeRefreshToken, max reuse 0): when one tab renews, the refresh token the other tabs hold stops
+  // working. Before, the next tab to renew was refused and signed out of Keycloak, which signed every tab out. Now:
+  //  - a tab that renews hands the new tokens to the other tabs of this browser (BroadcastChannel, same origin only,
+  //    nothing stored beyond each tab's sessionStorage);
+  //  - tabs take turns renewing (Web Locks), and a tab that waited uses what it was handed instead of renewing again;
+  //  - one renewal at a time within a tab, so parallel API calls don't spend the same refresh token twice;
+  //  - if a renewal is still refused, the tab signs in again silently through the Keycloak session (no password while
+  //    it lasts) and comes back to the same page, instead of ending the session for everyone.
+  // Separate browsers and devices have their own Keycloak sessions and never touched each other.
+  const payload = (t) => JSON.parse(atob(t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+  const fresh = (t) => { try { return payload(t).exp * 1000 > Date.now() + 30000; } catch { return false; } };
+  const store = (t) => {
+    sessionStorage.setItem(K.token, t.access_token);
+    sessionStorage.setItem(K.refresh, t.refresh_token);
+    if (t.id_token) sessionStorage.setItem(K.idToken, t.id_token);
+  };
+  const channel = ("BroadcastChannel" in window) ? new BroadcastChannel("idre-auth") : null;
+  const share = (t) => { if (channel) channel.postMessage({ type: "tokens", access_token: t.access_token, refresh_token: t.refresh_token, id_token: t.id_token }); };
+  if (channel) channel.onmessage = (e) => {
+    const m = e.data || {}, mine = sessionStorage.getItem(K.token);
+    if (m.type !== "tokens" || !mine || !m.access_token) return;
+    try {
+      const a = payload(mine), b = payload(m.access_token);
+      // Only tokens of this same sign-in (same Keycloak session and person), and only newer ones.
+      if (a.sid && a.sid === b.sid && a.sub === b.sub && b.exp >= a.exp) store(m);
+    } catch { /* not a token: ignore */ }
+  };
+
+  let renewing = null;
   async function token() {
     const tok = sessionStorage.getItem(K.token);
     if (!tok) return null;
-    const { exp } = JSON.parse(atob(tok.split(".")[1]));
-    if (exp * 1000 > Date.now() + 30000) return tok;
-    // refresh
-    const resp = await fetch(`${base}/token`, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "refresh_token", client_id: cfg.clientId,
-        refresh_token: sessionStorage.getItem(K.refresh),
-      }),
-    });
-    if (!resp.ok) { logout(); return null; }
-    const fresh = await resp.json();
-    sessionStorage.setItem(K.token, fresh.access_token);
-    sessionStorage.setItem(K.refresh, fresh.refresh_token);
-    if (fresh.id_token) sessionStorage.setItem(K.idToken, fresh.id_token);
-    return fresh.access_token;
+    if (fresh(tok)) return tok;
+    if (!renewing) renewing = renew().finally(() => { renewing = null; });
+    return renewing;
+  }
+
+  async function renew() {
+    const once = async () => {
+      const now = sessionStorage.getItem(K.token);
+      if (now && fresh(now)) return now; // another tab renewed while this one waited its turn
+      const resp = await fetch(`${base}/token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "refresh_token", client_id: cfg.clientId,
+          refresh_token: sessionStorage.getItem(K.refresh),
+        }),
+      });
+      if (!resp.ok) return null;
+      const t = await resp.json();
+      store(t);
+      share(t);
+      return t.access_token;
+    };
+    let t = null;
+    try {
+      t = (navigator.locks && navigator.locks.request) ? await navigator.locks.request("idre-auth-renew", once) : await once();
+    } catch { t = null; }
+    if (t) return t;
+    // Refused: this tab's refresh token was replaced by another tab. Give that tab's message a moment to arrive.
+    await new Promise((r) => setTimeout(r, 1500));
+    const now = sessionStorage.getItem(K.token);
+    if (now && fresh(now)) return now;
+    return signInAgain();
+  }
+
+  // Sign in again through the Keycloak session, back to the same page. Tried once a minute at most: if it doesn't
+  // hold (the session really ended, or timed out), sign out properly.
+  function signInAgain() {
+    const last = Number(sessionStorage.getItem("idre.signInAgain") || 0);
+    if (Date.now() - last < 60000) { logout(); return null; }
+    sessionStorage.setItem("idre.signInAgain", String(Date.now()));
+    login();
+    return null;
   }
 
   function claims() {
